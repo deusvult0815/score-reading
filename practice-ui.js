@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.0 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.0.1 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -310,7 +310,7 @@
 
   function findSlotForBeat(seqBeat) {
     const seq = state.activeSeq;
-    if (!seq.length) return { slotIdx: 0, mIdx: 0, beatInM: 0, mBeats: 4, slot: { label: '' } };
+    if (!seq.length || !state.score) return { slotIdx: 0, mIdx: 0, beatInM: 0, mBeats: 4, slot: { label: '' } };
     const clamped = Math.max(0, Math.min(state.totalSeqBeats - 1e-4, seqBeat));
     let lo = 0, hi = seq.length - 1;
     while (lo < hi) {
@@ -333,6 +333,9 @@
   }
 
   function evaluateTempoAtBeat(seqBeat) {
+    if (!state.score) {
+      return { slotIdx: 0, mIdx: 0, beatInM: 0, mBeats: 4, slot: { label: '' }, bpm: state.baseBpm || 72, localPct: 100, volMult: 1 };
+    }
     const info = findSlotForBeat(seqBeat);
     const mIdx = info.mIdx;
     const frac = Math.max(0, Math.min(1, info.beatInM / info.mBeats));
@@ -700,6 +703,7 @@
       }
     }
     updateTransportUI();
+    if (!state.score) return;
     const ev = evaluateTempoAtBeat(state.currentBeat);
     renderPlayheadVisuals({ beat: state.currentBeat, bpm: ev.bpm, isCountIn: false, countInNum: 0, isBreath: false }, false);
   }
@@ -771,16 +775,22 @@
 
     const width = Math.max(760, Math.min(1120, els.scoreWrap.clientWidth - 26));
     canvas.innerHTML = '';
-    global.ABCJS.renderAbc(canvas, abcText, {
-      responsive: 'resize',
-      staffwidth: width,
-      add_classes: true,
-      paddingtop: 38,
-      paddingbottom: 24,
-      paddingleft: 14,
-      paddingright: 14,
-      wrap: null
-    });
+    try {
+      global.ABCJS.renderAbc(canvas, abcText, {
+        responsive: 'resize',
+        staffwidth: width,
+        add_classes: true,
+        paddingtop: 38,
+        paddingbottom: 24,
+        paddingleft: 14,
+        paddingright: 14,
+        wrap: null
+      });
+    } catch (e) {
+      console.error('ABCJS render error, falling back to built-in SVG:', e);
+      renderFallbackSvg();
+      return;
+    }
 
     requestAnimationFrame(() => {
       const svg = canvas.querySelector('svg');
@@ -1418,6 +1428,7 @@
   }
 
   function syncControlsFromState() {
+    if (!state.score) return;
     els.slBaseBpm.value = String(state.baseBpm);
     els.valBaseBpm.textContent = `${Math.round(state.baseBpm * state.tempoPct / 100)} BPM`;
 
@@ -1504,6 +1515,7 @@
         showToast(`已載入並存入本機曲庫：${parsed.meta.title}`);
       }
     } catch (err) {
+      console.error('loadScoreFromXml error:', err);
       showToast('載入失敗：' + (err && err.message ? err.message : '無法解析檔案'));
     }
   }
@@ -1665,6 +1677,7 @@
     }
 
     els.btnLoopToggle.addEventListener('click', () => {
+      if (!state.score) return;
       sanitizeLoop();
       state.loopEnabled = !state.loopEnabled;
       const wasPlaying = state.isPlaying;
@@ -1694,6 +1707,7 @@
     });
 
     els.btnRampToggle.addEventListener('click', () => {
+      if (!state.score) return;
       state.rampEnabled = !state.rampEnabled;
       if (state.rampEnabled && !state.loopEnabled) {
         state.loopEnabled = true;
@@ -1776,6 +1790,7 @@
     });
 
     els.btnRepeats.addEventListener('click', () => {
+      if (!state.score) return;
       state.repeatsOn = !state.repeatsOn;
       stopPlayback(true);
       rebuildActiveSequence();
@@ -1797,6 +1812,7 @@
 
     // Measure Inspector Controls
     els.slInspTempo.addEventListener('input', () => {
+      if (!state.score) return;
       const v = parseInt(els.slInspTempo.value, 10);
       state.measureTempo[state.selectedMeasure] = v;
       els.valInspTempo.textContent = v + '%';
@@ -1804,6 +1820,7 @@
       savePracticeSettings();
     });
     els.slInspBreath.addEventListener('input', () => {
+      if (!state.score) return;
       const sec = parseInt(els.slInspBreath.value, 10) / 100;
       state.measureBreath[state.selectedMeasure] = sec;
       els.valInspBreath.textContent = sec.toFixed(2) + ' 秒';
@@ -1811,6 +1828,7 @@
       savePracticeSettings();
     });
     els.slInspVol.addEventListener('input', () => {
+      if (!state.score) return;
       const v = parseInt(els.slInspVol.value, 10);
       state.measureVol[state.selectedMeasure] = v;
       els.valInspVol.textContent = v + '%';
@@ -1818,6 +1836,7 @@
     });
 
     els.btnPinRit.addEventListener('click', () => {
+      if (!state.score) return;
       const m = state.selectedMeasure;
       const n = state.score.meta.numMeasures;
       state.measureTempo[m] = 88;
@@ -1828,6 +1847,7 @@
       showToast(`已套用漸慢收尾（m.${m + 1}）`);
     });
     els.btnPinPush.addEventListener('click', () => {
+      if (!state.score) return;
       const m = state.selectedMeasure;
       state.measureTempo[m] = 112;
       syncInspectorUI();
@@ -1836,6 +1856,7 @@
       showToast(`已套用樂句推進（m.${m + 1} → 112%）`);
     });
     els.btnPinBreath.addEventListener('click', () => {
+      if (!state.score) return;
       const m = state.selectedMeasure;
       state.measureBreath[m] = state.measureBreath[m] > 0 ? 0 : 0.35;
       syncInspectorUI();
@@ -1844,6 +1865,7 @@
       showToast(state.measureBreath[m] > 0 ? `已於 m.${m + 1} 尾加上 0.35 秒氣口` : `已移除 m.${m + 1} 氣口`);
     });
     els.btnPinReset.addEventListener('click', () => {
+      if (!state.score) return;
       const m = state.selectedMeasure;
       state.measureTempo[m] = 100;
       state.measureBreath[m] = 0;
@@ -1853,6 +1875,7 @@
       savePracticeSettings();
     });
     els.btnSetLoopA.addEventListener('click', () => {
+      if (!state.score) return;
       state.loopStart = state.selectedMeasure + 1;
       if (state.loopEnd < state.loopStart) state.loopEnd = state.loopStart;
       state.loopEnabled = true;
@@ -1864,6 +1887,7 @@
       showToast(`循環起點 A = m.${state.loopStart}`);
     });
     els.btnSetLoopB.addEventListener('click', () => {
+      if (!state.score) return;
       state.loopEnd = state.selectedMeasure + 1;
       if (state.loopStart > state.loopEnd) state.loopStart = state.loopEnd;
       state.loopEnabled = true;

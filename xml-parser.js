@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.0 — Browser-Native MusicXML / MXL Parser & ABC Generator */
+/* 弦樂練琴室 v1.0.1 — Browser-Native MusicXML / MXL Parser & ABC Generator */
 (function (global) {
   'use strict';
 
@@ -118,7 +118,8 @@
     if (entries.has('META-INF/container.xml')) {
       const containerXml = await readEntryText(entries.get('META-INF/container.xml'));
       const m = containerXml.match(/full-path\s*=\s*["']([^"']+)["']/);
-      if (m && entries.has(m[1])) targetPath = m[1];
+      const cand = m ? m[1].replace(/^\.\//, '') : '';
+      if (cand && entries.has(cand)) targetPath = cand;
     }
     if (!targetPath) {
       for (const name of entries.keys()) {
@@ -470,7 +471,8 @@
 
           const isChord = !!ch.querySelector('chord');
           const isRest = !!ch.querySelector('rest');
-          const durDiv = parseInt((ch.querySelector('duration') || {}).textContent || '0', 10);
+          let durDiv = parseInt((ch.querySelector('duration') || {}).textContent || '0', 10);
+          if (durDiv <= 0 && isRest) durDiv = divisions * 4;
           const timeMod = ch.querySelector('time-modification');
           const actualNotes = timeMod ? parseInt((timeMod.querySelector('actual-notes') || {}).textContent || '3', 10) : 1;
           const normalNotes = timeMod ? parseInt((timeMod.querySelector('normal-notes') || {}).textContent || '2', 10) : 1;
@@ -484,11 +486,15 @@
           if (isChord && items.length > 0 && !isRest) {
             const pEl = ch.querySelector('pitch');
             if (pEl) {
-              const step = pEl.querySelector('step').textContent;
-              const alter = parseInt((pEl.querySelector('alter') || {}).textContent || '0', 10);
-              const oct = parseInt(pEl.querySelector('octave').textContent, 10);
-              const tok = pitchToAbcToken(step, alter, oct, activeAlter, keyMap);
-              items[items.length - 1].chordPitches.push(tok);
+              const stepEl = pEl.querySelector('step');
+              const octEl = pEl.querySelector('octave');
+              if (stepEl && octEl) {
+                const step = (stepEl.textContent || 'C').trim().toUpperCase();
+                const alter = parseInt((pEl.querySelector('alter') || {}).textContent || '0', 10);
+                const oct = parseInt(octEl.textContent, 10) || 4;
+                const tok = pitchToAbcToken(step, alter, oct, activeAlter, keyMap);
+                items[items.length - 1].chordPitches.push(tok);
+              }
             }
             continue;
           }
@@ -552,10 +558,14 @@
           if (!isRest) {
             const pEl = ch.querySelector('pitch');
             if (pEl) {
-              const step = pEl.querySelector('step').textContent;
-              const alter = parseInt((pEl.querySelector('alter') || {}).textContent || '0', 10);
-              const oct = parseInt(pEl.querySelector('octave').textContent, 10);
-              pitchStr = pitchToAbcToken(step, alter, oct, activeAlter, keyMap);
+              const stepEl = pEl.querySelector('step');
+              const octEl = pEl.querySelector('octave');
+              if (stepEl && octEl) {
+                const step = (stepEl.textContent || 'C').trim().toUpperCase();
+                const alter = parseInt((pEl.querySelector('alter') || {}).textContent || '0', 10);
+                const oct = parseInt(octEl.textContent, 10) || 4;
+                pitchStr = pitchToAbcToken(step, alter, oct, activeAlter, keyMap);
+              }
             }
           }
 
@@ -687,8 +697,9 @@
   // 5. Main MusicXML Parser Entry
   // =========================================================================
   function parseMusicXml(xmlText, fileName) {
+    const cleanXml = String(xmlText || '').replace(/^\uFEFF/, '').trim();
     const parser = new DOMParser();
-    const doc = parser.parseFromString(xmlText, 'application/xml');
+    const doc = parser.parseFromString(cleanXml, 'application/xml');
     if (doc.querySelector('parsererror')) {
       throw new Error('XML 解析失敗，請確認檔案為未壓縮且結構完整的 MusicXML。');
     }
@@ -873,7 +884,8 @@
 
           const isChord = !!ch.querySelector('chord');
           const isRest = !!ch.querySelector('rest');
-          const durDiv = parseInt((ch.querySelector('duration') || {}).textContent || '0', 10);
+          let durDiv = parseInt((ch.querySelector('duration') || {}).textContent || '0', 10);
+          if (durDiv <= 0 && isRest) durDiv = divisions * 4;
           const voice = (ch.querySelector('voice') || {}).textContent || '1';
 
           const startDiv = isChord ? lastNoteStartDiv : curDiv;
@@ -893,10 +905,13 @@
 
           const pElPitch = ch.querySelector('pitch');
           if (!pElPitch) return;
-          const step = pElPitch.querySelector('step').textContent;
+          const stepEl = pElPitch.querySelector('step');
+          const octEl = pElPitch.querySelector('octave');
+          if (!stepEl || !octEl) return;
+          const step = (stepEl.textContent || 'C').trim().toUpperCase();
           const alter = parseInt((pElPitch.querySelector('alter') || {}).textContent || '0', 10);
-          const oct = parseInt(pElPitch.querySelector('octave').textContent, 10);
-          const midi = (oct + 1) * 12 + STEP_SEMI[step] + alter + partInfo.octShift;
+          const oct = parseInt(octEl.textContent, 10) || 4;
+          const midi = (oct + 1) * 12 + (STEP_SEMI[step] || 0) + alter + partInfo.octShift;
 
           let trem = 0, tenuto = 0, accent = 0, stacc = 0;
           if (notat) {
