@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>弦樂練琴室 v1.0.2 — 通用互動總譜練習器</title>
+  <link rel="stylesheet" href="./style.css?v=1.0.2" />
+</head>
+<body>
+  <!-- Sticky Studio Top Bar -->
+  <header class="topbar" id="topbar">
+    <div class="brand-area">
+      <div class="brand-row">
+        <span class="version-badge" id="app-version" title="弦樂練琴室 進階演繹架構">v1.0.2</span>
+        <h1 class="app-name">弦樂練琴室</h1>
+        <span class="divider-dot">·</span>
+        <span class="piece-title" id="piece-title">載入中…</span>
+      </div>
+      <div class="piece-meta" id="piece-meta">拖曳 .musicxml 或 .mxl 檔案即可離線練琴（不經伺服器）</div>
+    </div>
+
+    <div class="transport-area">
+      <button id="btn-play" class="btn primary" type="button" title="播放／暫停 (空白鍵)">▶ 播放</button>
+      <button id="btn-stop" class="btn" type="button" title="停止並歸零">⏹ 歸零</button>
+
+      <div class="status-group" aria-live="polite">
+        <span id="pill-measure" class="pill live">m. 01 / 01</span>
+        <span id="pill-pass" class="pill subtle">主奏</span>
+        <div class="beat-dots" id="beat-dots" aria-label="拍點指示">
+          <span class="beat-pip">1</span>
+          <span class="beat-pip">2</span>
+          <span class="beat-pip">3</span>
+          <span class="beat-pip">4</span>
+        </div>
+        <span id="pill-bpm" class="pill mono">72.0 BPM</span>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <label class="btn accent-outline file-btn" for="file-input" title="開啟本機 .musicxml 或 .mxl 樂譜">
+        📂 開啟譜檔
+      </label>
+      <input id="file-input" type="file" accept=".musicxml,.mxl,.xml" hidden />
+      <button id="btn-open-library" class="btn" type="button">📚 曲庫 <span id="library-count" class="mini-count">0</span></button>
+      <button id="btn-open-tone" class="btn" type="button">⚙️ 音色與定音</button>
+      <button id="btn-stand-mode" class="btn" type="button" title="切換譜架滿版模式">⛶ 譜架</button>
+    </div>
+  </header>
+
+  <!-- Practice Action Strip (High-Frequency Controls Right Above Score) -->
+  <section class="action-strip" id="action-strip">
+    <!-- Tempo Block -->
+    <div class="strip-group">
+      <span class="strip-label">速度</span>
+      <input id="sl-base-bpm" type="range" min="32" max="180" step="1" value="72" class="slider compact" aria-label="基準速度" />
+      <span id="val-base-bpm" class="val-chip mono">72 BPM</span>
+      <div class="btn-seg" id="tempo-presets">
+        <button type="button" class="seg-btn" data-pct="65">65%</button>
+        <button type="button" class="seg-btn" data-pct="80">80%</button>
+        <button type="button" class="seg-btn" data-pct="90">90%</button>
+        <button type="button" class="seg-btn active" data-pct="100">100%</button>
+      </div>
+    </div>
+
+    <div class="strip-sep"></div>
+
+    <!-- A-B Loop + Count-in + Speed Ramp -->
+    <div class="strip-group">
+      <button id="btn-loop-toggle" class="btn sm" type="button" aria-pressed="false">🔁 A–B 循環：關</button>
+      <div class="loop-inputs">
+        <span>m.</span>
+        <input id="inp-loop-start" type="number" min="1" max="999" value="1" class="num-input" aria-label="循環起點小節" />
+        <span>–</span>
+        <input id="inp-loop-end" type="number" min="1" max="999" value="4" class="num-input" aria-label="循環終點小節" />
+      </div>
+      <select id="sel-countin" class="select-sm" title="每輪開始前預備拍">
+        <option value="0">預備拍：關</option>
+        <option value="2">預備拍：2 拍</option>
+        <option value="4" selected>預備拍：4 拍</option>
+      </select>
+      <button id="btn-ramp-toggle" class="btn sm" type="button" aria-pressed="false" title="每循環自動加快速度">📈 漸進加速：關</button>
+      <div id="ramp-config" class="ramp-inline hidden">
+        <input id="inp-ramp-start" type="number" min="40" max="120" value="65" class="num-input sm" title="起始百分比" />%→
+        <input id="inp-ramp-target" type="number" min="50" max="140" value="100" class="num-input sm" title="目標百分比" />%
+        <span>每</span><input id="inp-ramp-every" type="number" min="1" max="8" value="2" class="num-input xs" title="每幾輪加速一次" /><span>輪</span>
+        <span>+</span><input id="inp-ramp-step" type="number" min="1" max="15" value="5" class="num-input xs" title="每次加速百分比" />%
+        <span id="ramp-live-badge" class="ramp-badge">就緒</span>
+      </div>
+    </div>
+
+    <div class="strip-sep"></div>
+
+    <!-- Expression & Practice Aids -->
+    <div class="strip-group">
+      <button id="btn-tempo-lane" class="btn sm active" type="button" aria-pressed="true" title="在每行五線譜正上方顯示可拖拉速度曲線">〰️ 譜面調速軌</button>
+      <button id="btn-tap-rubato" class="btn sm" type="button" aria-pressed="false" title="跟著樂句敲擊空白鍵直接錄製 Rubato">🎙️ 錄製呼吸</button>
+      <button id="btn-drone-quick" class="btn sm" type="button" aria-pressed="false" title="開啟／關閉背景持續低音定音器">🎵 Drone: <span id="drone-quick-note">G3</span></button>
+      <button id="btn-metro" class="btn sm" type="button" aria-pressed="false">🥁 節拍器</button>
+      <button id="btn-ball" class="btn sm active" type="button" aria-pressed="true">🟠 小橘球</button>
+      <button id="btn-repeats" class="btn sm active" type="button" aria-pressed="true" title="是否依反覆與 D.S. 記號跳轉播放">↻ 反覆：開</button>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <div class="workspace" id="workspace">
+    <!-- Left Sidebar (Hidden in Stand Mode) -->
+    <aside class="sidebar" id="sidebar">
+      <!-- Compact Drag & Drop + Demo Loader -->
+      <section class="card drop-card" id="drop-zone">
+        <div class="drop-title">拖曳樂譜檔案至此</div>
+        <div class="drop-sub">支援 <b>.musicxml</b> / <b>.mxl</b>（自動存本機曲庫）</div>
+        <div class="demo-row">
+          <button id="btn-demo-adagio" class="btn xs" type="button">示範：抒情柔板</button>
+          <button id="btn-demo-repeat" class="btn xs" type="button">示範：反覆對位</button>
+        </div>
+      </section>
+
+      <!-- Dynamic Multi-Part Mixer -->
+      <section class="card">
+        <div class="card-head">
+          <h2>聲部混音台</h2>
+          <button id="btn-reset-mixer" class="btn xs" type="button">還原</button>
+        </div>
+        <div id="mixer-container" class="mixer-list"></div>
+      </section>
+
+      <!-- Selected Measure Inspector (Bridges On-Score Curve & Precision Tweaks) -->
+      <section class="card" id="measure-inspector">
+        <div class="card-head">
+          <h2>單小節呼吸與速度</h2>
+          <span id="insp-m-badge" class="pill mono">m. 1</span>
+        </div>
+        <div class="insp-body">
+          <div class="insp-row">
+            <label for="sl-insp-tempo">本小節速度 <b id="val-insp-tempo" class="mono">100%</b></label>
+            <input id="sl-insp-tempo" type="range" min="55" max="145" step="1" value="100" class="slider" />
+          </div>
+          <div class="insp-row">
+            <label for="sl-insp-breath">小節尾氣口呼吸 <b id="val-insp-breath" class="mono">0.00 秒</b></label>
+            <input id="sl-insp-breath" type="range" min="0" max="120" step="5" value="0" class="slider" />
+          </div>
+          <div class="insp-row">
+            <label for="sl-insp-vol">本小節力度倍率 <b id="val-insp-vol" class="mono">100%</b></label>
+            <input id="sl-insp-vol" type="range" min="50" max="140" step="2" value="100" class="slider" />
+          </div>
+          <div class="insp-presets">
+            <button id="btn-pin-rit" class="btn xs" type="button" title="本小節與後一小節平滑漸慢">↘ 漸慢收尾</button>
+            <button id="btn-pin-push" class="btn xs" type="button" title="本小節微微推進">↗ 樂句推進</button>
+            <button id="btn-pin-breath" class="btn xs" type="button" title="小節尾加上 0.35 秒換弓氣口">∨ 加氣口</button>
+            <button id="btn-pin-reset" class="btn xs" type="button">還原此節</button>
+          </div>
+          <div class="insp-loop-btns">
+            <button id="btn-set-loop-a" class="btn xs" type="button">設為循環起點 A</button>
+            <button id="btn-set-loop-b" class="btn xs" type="button">設為循環終點 B</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Practice Config Export / Import -->
+      <section class="card compact-card">
+        <div class="card-head">
+          <h2>練習設定檔</h2>
+          <span class="hint-text">不含音符 · 可安心分享</span>
+        </div>
+        <div class="config-btns">
+          <button id="btn-export-cfg" class="btn xs" type="button">⬇ 匯出 .practice.json</button>
+          <label class="btn xs file-btn" for="cfg-input">⬆ 匯入設定</label>
+          <input id="cfg-input" type="file" accept=".json" hidden />
+        </div>
+      </section>
+    </aside>
+
+    <!-- Main Score Stage -->
+    <main class="stage" id="stage">
+      <!-- Tap-to-Conduct Rubato Recorder Banner -->
+      <div id="tap-banner" class="tap-banner hidden">
+        <div class="tap-left">
+          <div class="tap-title">🎙️ 拍點錄製呼吸（Tap-to-Conduct）</div>
+          <div class="tap-desc" id="tap-status">從第 <b id="tap-start-m">1</b> 小節開始：請依心中想要的樂句快慢，每一拍按一下空白鍵或右側按鈕（每敲一下即發聲前進一拍）。</div>
+        </div>
+        <div class="tap-right">
+          <button id="btn-tap-pad" class="btn primary tap-pad" type="button">TAP 打拍 (空白鍵)</button>
+          <button id="btn-tap-apply" class="btn ok-btn" type="button">✓ 套用曲線</button>
+          <button id="btn-tap-cancel" class="btn" type="button">取消</button>
+        </div>
+      </div>
+
+      <!-- Score Top Toolbar: Part Views + Rehearsal Chips + Curve Clear -->
+      <section class="card score-card">
+        <div class="score-head-bar">
+          <div id="view-tabs" class="view-tabs"></div>
+          <div class="score-head-right">
+            <button id="btn-clear-curve" class="btn xs" type="button" title="將全曲速度曲線與氣口全部歸零">清空調速曲線</button>
+            <button id="btn-test-sound" class="btn xs accent-outline" type="button">🔊 試音</button>
+          </div>
+        </div>
+
+        <!-- Scrubber & Rehearsals -->
+        <div class="scrub-row">
+          <span id="txt-step" class="mono muted-sm">步驟 1/1</span>
+          <input id="sl-scrub" type="range" min="0" max="4" step="0.25" value="0" class="slider flex-1" aria-label="播放進度" />
+          <span id="txt-time" class="mono muted-sm right">0:00</span>
+        </div>
+
+        <div class="sub-strip">
+          <div id="rehearsal-bar" class="rehearsal-bar"></div>
+          <span id="txt-route" class="route-pill">路線檢核中…</span>
+        </div>
+
+        <div id="fallback-banner" class="fallback-banner hidden">
+          偵測到離線環境或外部五線譜引擎未載入，已自動切換至內建互動小節總譜模式（發聲引擎、小橘球、譜面調速與 A–B 循環仍完整運作）。
+        </div>
+
+        <!-- Sheet Music + Direct On-Score Tempo Curve + Bouncing Orange Ball -->
+        <div id="score-wrap" class="score-wrap">
+          <div id="score-canvas"></div>
+          <div id="score-overlay">
+            <div id="measure-highlight"></div>
+            <div id="playhead-line"></div>
+            <div id="orange-ball"></div>
+            <div id="hitbox-layer"></div>
+            <div id="tempo-track-layer"></div>
+          </div>
+        </div>
+
+        <div class="stage-footer">
+          <span id="txt-index-diag">雙維度座標索引 (abcjs-l, abcjs-m)：待命</span>
+          <span id="txt-pitch-live" class="mono">即時音高：--</span>
+          <span id="txt-note-total">總音符：0</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Drawer 1: IndexedDB Local Library -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <section id="drawer-library" class="drawer hidden" aria-label="本機曲庫">
+    <div class="drawer-head">
+      <h2>📚 本機曲庫（IndexedDB）</h2>
+      <button id="btn-close-library" class="btn sm" type="button">✕</button>
+    </div>
+    <p class="drawer-note">所有拖入的 <code>.musicxml</code> / <code>.mxl</code> 均只儲存在這台裝置的瀏覽器內，完全不上傳至網路或 GitHub。</p>
+    <div id="library-list" class="library-list"></div>
+  </section>
+
+  <!-- Drawer 2: Advanced Tone & Intonation Drone -->
+  <section id="drawer-tone" class="drawer hidden" aria-label="音色與定音進階設定">
+    <div class="drawer-head">
+      <h2>⚙️ 音色、顆粒度與持續定音</h2>
+      <button id="btn-close-tone" class="btn sm" type="button">✕</button>
+    </div>
+
+    <div class="drawer-section">
+      <h3>弦樂合成音色</h3>
+      <div class="form-row">
+        <label for="sel-timbre">預設音色</label>
+        <select id="sel-timbre" class="select-md">
+          <option value="strings" selected>柔和弦樂（推薦）</option>
+          <option value="epiano">清晰電鋼琴（對音準）</option>
+          <option value="pizz">撥弦模式（練節奏）</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>主音量 <b id="val-master-vol" class="mono">85%</b></label>
+        <input id="sl-master-vol" type="range" min="0" max="130" step="1" value="85" class="slider" />
+      </div>
+      <div class="form-row">
+        <label>柔音濾波明度 <b id="val-warmth" class="mono">60%</b></label>
+        <input id="sl-warmth" type="range" min="20" max="100" step="1" value="60" class="slider" />
+      </div>
+      <div class="form-row">
+        <label>音樂廳殘響 <b id="val-reverb" class="mono">35%</b></label>
+        <input id="sl-reverb" type="range" min="0" max="85" step="1" value="35" class="slider" />
+      </div>
+      <div class="form-row">
+        <label>長短音顆粒度（Gate） <b id="val-gate" class="mono">95%</b></label>
+        <input id="sl-gate" type="range" min="35" max="105" step="1" value="95" class="slider" />
+      </div>
+      <div class="form-row">
+        <label>起音柔度（Attack） <b id="val-attack" class="mono">100%</b></label>
+        <input id="sl-attack" type="range" min="50" max="180" step="5" value="100" class="slider" />
+      </div>
+      <div class="form-row checkbox-row">
+        <label><input id="chk-autoscroll" type="checkbox" checked /> 播放時自動捲動譜面</label>
+      </div>
+    </div>
+
+    <div class="drawer-section">
+      <h3>🎵 背景持續低音定音器（Intonation Drone）</h3>
+      <p class="drawer-note">練雙音與高把位音準時，可在背景開啟溫暖的大提琴五度長音基準。</p>
+      <div class="form-row">
+        <button id="btn-drone-drawer" class="btn full" type="button" aria-pressed="false">持續低音：關</button>
+      </div>
+      <div class="drone-grid">
+        <div class="form-row">
+          <label for="sel-drone-pitch">基準音</label>
+          <select id="sel-drone-pitch" class="select-md">
+            <option value="0">C</option>
+            <option value="1">C# / Db</option>
+            <option value="2">D</option>
+            <option value="3">Eb</option>
+            <option value="4">E</option>
+            <option value="5">F</option>
+            <option value="6">F#</option>
+            <option value="7" selected>G</option>
+            <option value="8">Ab</option>
+            <option value="9">A</option>
+            <option value="10">Bb</option>
+            <option value="11">B</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="sel-drone-oct">八度</label>
+          <select id="sel-drone-oct" class="select-md">
+            <option value="2">2（低沉大提琴）</option>
+            <option value="3" selected>3（標準低音）</option>
+            <option value="4">4（中音基準）</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>Drone 音量 <b id="val-drone-vol" class="mono">35%</b></label>
+        <input id="sl-drone-vol" type="range" min="5" max="100" step="1" value="35" class="slider" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <!-- External abcjs loader (audio engine has ZERO external dependencies) -->
+  <script>
+    (function loadAbcjs() {
+      const urls = [
+        'https://cdn.jsdelivr.net/npm/abcjs@6.4.4/dist/abcjs-basic-min.js',
+        'https://unpkg.com/abcjs@6.4.4/dist/abcjs-basic-min.js'
+      ];
+      let idx = 0;
+      function tryNext() {
+        if (window.ABCJS) {
+          window.dispatchEvent(new Event('abcjs-ready'));
+          return;
+        }
+        if (idx >= urls.length) {
+          window.dispatchEvent(new Event('abcjs-fallback'));
+          return;
+        }
+        const s = document.createElement('script');
+        s.src = urls[idx++];
+        s.async = true;
+        s.onload = () => window.dispatchEvent(new Event(window.ABCJS ? 'abcjs-ready' : 'abcjs-fallback'));
+        s.onerror = tryNext;
+        document.head.appendChild(s);
+      }
+      tryNext();
+    })();
+  </script>
+
+  <!-- Modular Core Scripts (Works on both file:// and GitHub Pages https://) -->
+  <script src="./xml-parser.js?v=1.0.2"></script>
+  <script src="./audio-engine.js?v=1.0.2"></script>
+  <script src="./practice-ui.js?v=1.0.2"></script>
+  <script>
+    if (!window.ScoreStudio || !window.ScoreStudio.XmlParser || !window.ScoreStudio.StringAudioEngine) {
+      var t = document.getElementById('piece-title');
+      var m = document.getElementById('piece-meta');
+      if (t) t.textContent = '模組檔未載入';
+      if (m) m.textContent = '請先解壓縮整個 ZIP 資料夾，確認 index.html 與 xml-parser.js / audio-engine.js / practice-ui.js 在同一個資料夾內。';
+    }
+  </script>
+</body>
+</html>
