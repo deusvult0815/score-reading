@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.0 — Pure Native Web Audio String Synthesizer, Drone & 25ms Lookahead Engine */
+/* 弦樂練琴室 v1.1 — Pure Native Web Audio String Synthesizer, Drone & 25ms Lookahead Engine */
 (function (global) {
   'use strict';
 

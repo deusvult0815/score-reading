@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.0.2 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.1 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -224,7 +224,30 @@
     btnResetMixer: $('btn-reset-mixer'),
     mixerContainer: $('mixer-container'),
 
+    stickyTopWrap: $('sticky-top-wrap'),
     inspMBadge: $('insp-m-badge'),
+    tabInspSingle: $('tab-insp-single'),
+    tabInspBatch: $('tab-insp-batch'),
+    inspPanelSingle: $('insp-panel-single'),
+    inspPanelBatch: $('insp-panel-batch'),
+    inpBatchStart: $('inp-batch-start'),
+    inpBatchEnd: $('inp-batch-end'),
+    btnBatchUseLoop: $('btn-batch-use-loop'),
+    btnBatchFromCur: $('btn-batch-from-cur'),
+    btnBatchAll: $('btn-batch-all'),
+    chkBatchUniform: $('chk-batch-uniform'),
+    lblBatchT0: $('lbl-batch-t0'),
+    slBatchT0: $('sl-batch-t0'),
+    valBatchT0: $('val-batch-t0'),
+    batchT1Wrap: $('batch-t1-wrap'),
+    slBatchT1: $('sl-batch-t1'),
+    valBatchT1: $('val-batch-t1'),
+    chkBatchVol: $('chk-batch-vol'),
+    batchVolWrap: $('batch-vol-wrap'),
+    slBatchVol: $('sl-batch-vol'),
+    valBatchVol: $('val-batch-vol'),
+    btnBatchApply: $('btn-batch-apply'),
+    btnBatchReset: $('btn-batch-reset'),
     slInspTempo: $('sl-insp-tempo'),
     valInspTempo: $('val-insp-tempo'),
     slInspBreath: $('sl-insp-breath'),
@@ -301,6 +324,14 @@
     els.toast.classList.remove('hidden');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2600);
+  }
+
+  function syncStickyOffset() {
+    if (!els.stickyTopWrap) return;
+    const h = Math.ceil(els.stickyTopWrap.getBoundingClientRect().height);
+    if (h > 0) {
+      document.documentElement.style.setProperty('--sticky-top', h + 'px');
+    }
   }
 
   // =========================================================================
@@ -953,7 +984,8 @@
       box.style.top = r.y + 'px';
       box.style.width = r.w + 'px';
       box.style.height = r.h + 'px';
-      box.title = `點擊跳至第 ${mIdx + 1} 小節（Shift+點擊設為循環終點）`;
+      box.dataset.mIdx = String(mIdx);
+      box.title = `點擊選取第 ${mIdx + 1} 小節（播放中會即時跳轉；Shift+點擊設為循環終點）`;
       const tag = document.createElement('span');
       tag.className = 'm-tag';
       tag.textContent = 'm.' + (mIdx + 1);
@@ -975,7 +1007,8 @@
           showToast(`已設定 A–B 循環：m.${state.loopStart}–${state.loopEnd}`);
           return;
         }
-        seekToMeasureIdx(mIdx, true);
+        // Only continue playing if already playing; stay paused when paused!
+        seekToMeasureIdx(mIdx, false);
       });
       els.hitboxLayer.appendChild(box);
     });
@@ -984,14 +1017,14 @@
   // -------------------------------------------------------------------------
   // Direct On-Score Draggable Tempo Curve Overlay (Spatial Contiguity!)
   // -------------------------------------------------------------------------
-  const LANE_H = 28;
+  const LANE_H = 34;
   function tempoPctToLaneY(pct) {
-    // 145% -> 2px, 100% -> 14px, 55% -> 26px
+    // 145% -> 3px, 100% -> 17px, 55% -> 31px
     const clamped = Math.max(55, Math.min(145, pct));
-    return 14 - ((clamped - 100) / 45) * 12;
+    return 17 - ((clamped - 100) / 45) * 14;
   }
   function laneYToTempoPct(y) {
-    const pct = 100 - ((y - 14) / 12) * 45;
+    const pct = 100 - ((y - 17) / 14) * 45;
     return Math.round(Math.max(55, Math.min(145, pct)));
   }
 
@@ -1038,9 +1071,9 @@
       // Subtle 100% baseline
       const baseLine = document.createElementNS(svgNS, 'line');
       baseLine.setAttribute('x1', '0');
-      baseLine.setAttribute('y1', '14');
+      baseLine.setAttribute('y1', '17');
       baseLine.setAttribute('x2', String(laneW));
-      baseLine.setAttribute('y2', '14');
+      baseLine.setAttribute('y2', '17');
       baseLine.setAttribute('stroke', '#D6CFC0');
       baseLine.setAttribute('stroke-width', '1');
       baseLine.setAttribute('stroke-dasharray', '3 3');
@@ -1072,60 +1105,60 @@
         const pct = state.measureTempo[mIdx] || 100;
         const node = document.createElement('div');
         node.className = 'tempo-node';
+        node.dataset.mIdx = String(mIdx);
         if (pct !== 100) node.classList.add('modified');
         if (mIdx === state.selectedMeasure) node.classList.add('selected');
         node.style.left = (r.x + r.w * 0.5) + 'px';
         node.style.top = (laneTop + tempoPctToLaneY(pct)) + 'px';
-        node.title = `m.${mIdx + 1} 速度 ${pct}%（上下拖拉調整，連點兩下歸零）`;
+        node.title = `m.${mIdx + 1} 速度 ${pct}%（按住上下拖拉調整，連點兩下歸零）`;
 
         const lbl = document.createElement('span');
         lbl.className = 'tempo-node-label';
         lbl.textContent = pct + '%';
         node.appendChild(lbl);
 
-        // Pointer drag (works smoothly on both Mac trackpad/mouse and iPad touch!)
-        let dragging = false;
-        let startClientY = 0;
-        let startPct = pct;
-
+        // Window-level pointer drag (never breaks if cursor moves fast, works on mouse/trackpad/touch)
         node.addEventListener('pointerdown', e => {
+          e.preventDefault();
           e.stopPropagation();
-          dragging = true;
-          startClientY = e.clientY;
-          startPct = state.measureTempo[mIdx] || 100;
+          const startClientY = e.clientY;
+          const startPct = state.measureTempo[mIdx] || 100;
           node.classList.add('dragging');
-          node.setPointerCapture(e.pointerId);
-          selectMeasure(mIdx);
-        });
+          selectMeasure(mIdx); // updates selection classes in-place WITHOUT destroying DOM!
 
-        node.addEventListener('pointermove', e => {
-          if (!dragging) return;
-          const dy = e.clientY - startClientY;
-          // 1px drag = ~1.5% tempo change (comfortable precision)
-          const nextPct = Math.round(Math.max(55, Math.min(145, startPct - dy * 1.4)));
-          state.measureTempo[mIdx] = nextPct;
-          node.style.top = (laneTop + tempoPctToLaneY(nextPct)) + 'px';
-          lbl.textContent = nextPct + '%';
-          node.classList.toggle('modified', nextPct !== 100);
-          updateSysSpline();
-          syncInspectorUI();
-        });
+          const onMove = ev => {
+            ev.preventDefault();
+            const dy = ev.clientY - startClientY;
+            const nextPct = Math.round(Math.max(55, Math.min(145, startPct - dy * 1.2)));
+            state.measureTempo[mIdx] = nextPct;
+            node.style.top = (laneTop + tempoPctToLaneY(nextPct)) + 'px';
+            lbl.textContent = nextPct + '%';
+            node.title = `m.${mIdx + 1} 速度 ${nextPct}%（按住上下拖拉調整，連點兩下歸零）`;
+            node.classList.toggle('modified', nextPct !== 100);
+            updateSysSpline();
+            syncInspectorUI();
+          };
 
-        const endDrag = e => {
-          if (!dragging) return;
-          dragging = false;
-          node.classList.remove('dragging');
-          try { node.releasePointerCapture(e.pointerId); } catch (_) {}
-          savePracticeSettings();
-        };
-        node.addEventListener('pointerup', endDrag);
-        node.addEventListener('pointercancel', endDrag);
+          const onUp = () => {
+            node.classList.remove('dragging');
+            global.removeEventListener('pointermove', onMove);
+            global.removeEventListener('pointerup', onUp);
+            global.removeEventListener('pointercancel', onUp);
+            savePracticeSettings();
+          };
+
+          global.addEventListener('pointermove', onMove, { passive: false });
+          global.addEventListener('pointerup', onUp);
+          global.addEventListener('pointercancel', onUp);
+        });
 
         node.addEventListener('dblclick', e => {
+          e.preventDefault();
           e.stopPropagation();
           state.measureTempo[mIdx] = 100;
           node.style.top = (laneTop + tempoPctToLaneY(100)) + 'px';
           lbl.textContent = '100%';
+          node.title = `m.${mIdx + 1} 速度 100%（按住上下拖拉調整，連點兩下歸零）`;
           node.classList.remove('modified');
           updateSysSpline();
           syncInspectorUI();
@@ -1141,7 +1174,7 @@
           const bm = document.createElement('div');
           bm.className = 'breath-marker';
           bm.style.left = (r.x + r.w - 4) + 'px';
-          bm.style.top = (laneTop + 14) + 'px';
+          bm.style.top = (laneTop + 17) + 'px';
           bm.textContent = '∨ ' + br.toFixed(2) + 's';
           bm.title = `第 ${mIdx + 1} 小節尾氣口呼吸 ${br.toFixed(2)} 秒（點擊調整）`;
           bm.addEventListener('click', e => {
@@ -1186,7 +1219,8 @@
 
       if (allowScroll && r.sysIdx !== state.lastScrolledSys) {
         state.lastScrolledSys = r.sysIdx;
-        const wrapTop = els.scoreWrap.getBoundingClientRect().top + global.scrollY + r.y - 140;
+        const headerH = els.stickyTopWrap ? els.stickyTopWrap.getBoundingClientRect().height : 114;
+        const wrapTop = els.scoreWrap.getBoundingClientRect().top + global.scrollY + r.y - headerH - 52;
         global.scrollTo({ top: Math.max(0, wrapTop), behavior: 'smooth' });
       }
     }
@@ -1352,12 +1386,21 @@
   // =========================================================================
   // 8. UI Builders & Inspector Sync
   // =========================================================================
+  function updateSelectedClasses() {
+    const sel = String(state.selectedMeasure);
+    els.hitboxLayer.querySelectorAll('.measure-hitbox').forEach(el => {
+      el.classList.toggle('selected-m', el.dataset.mIdx === sel);
+    });
+    els.tempoTrackLayer.querySelectorAll('.tempo-node').forEach(el => {
+      el.classList.toggle('selected', el.dataset.mIdx === sel);
+    });
+  }
+
   function selectMeasure(mIdx) {
     if (!state.score) return;
     state.selectedMeasure = Math.max(0, Math.min(state.score.meta.numMeasures - 1, mIdx));
     syncInspectorUI();
-    renderHitboxes();
-    renderTempoCurveOverlay();
+    updateSelectedClasses();
   }
 
   function syncInspectorUI() {
@@ -1453,7 +1496,7 @@
       chip.className = 'reh-chip';
       chip.dataset.m = String(rh.m);
       chip.textContent = rh.label;
-      chip.addEventListener('click', () => seekToMeasureIdx(rh.m, true));
+      chip.addEventListener('click', () => seekToMeasureIdx(rh.m, false));
       els.rehearsalBar.appendChild(chip);
     });
   }
@@ -1469,6 +1512,11 @@
 
     els.inpLoopStart.max = String(state.score.meta.numMeasures);
     els.inpLoopEnd.max = String(state.score.meta.numMeasures);
+    els.inpBatchStart.max = String(state.score.meta.numMeasures);
+    els.inpBatchEnd.max = String(state.score.meta.numMeasures);
+    if (parseInt(els.inpBatchEnd.value, 10) > state.score.meta.numMeasures) {
+      els.inpBatchEnd.value = String(state.score.meta.numMeasures);
+    }
     els.inpLoopStart.value = String(state.loopStart);
     els.inpLoopEnd.value = String(state.loopEnd);
     els.selCountIn.value = String(state.countInBeats);
@@ -1755,6 +1803,7 @@
       state.rampLoopCounter = 0;
       state.rampCurrentPct = state.rampStartPct;
       syncControlsFromState();
+      syncStickyOffset();
       savePracticeSettings();
       if (state.rampEnabled) showToast(`已啟用漸進加速：${state.rampStartPct}% → ${state.rampTargetPct}%`);
     });
@@ -1846,6 +1895,109 @@
       audio.updateMix();
       buildMixerUI();
       savePracticeSettings();
+    });
+
+    // Inspector Mode Tabs (Single vs Batch)
+    function setInspMode(mode) {
+      const isBatch = mode === 'batch';
+      els.tabInspSingle.classList.toggle('active', !isBatch);
+      els.tabInspSingle.setAttribute('aria-selected', String(!isBatch));
+      els.tabInspBatch.classList.toggle('active', isBatch);
+      els.tabInspBatch.setAttribute('aria-selected', String(isBatch));
+      els.inspPanelSingle.classList.toggle('hidden', isBatch);
+      els.inspPanelBatch.classList.toggle('hidden', !isBatch);
+    }
+    els.tabInspSingle.addEventListener('click', () => setInspMode('single'));
+    els.tabInspBatch.addEventListener('click', () => {
+      if (state.score) {
+        const n = state.score.meta.numMeasures;
+        const curM = state.selectedMeasure + 1;
+        els.inpBatchStart.value = String(curM);
+        els.inpBatchEnd.value = String(Math.min(n, Math.max(curM + 3, parseInt(els.inpBatchEnd.value, 10) || curM + 3)));
+      }
+      setInspMode('batch');
+    });
+
+    function sanitizeBatchRange() {
+      const n = state.score ? state.score.meta.numMeasures : 1;
+      let s = Math.max(1, Math.min(n, parseInt(els.inpBatchStart.value, 10) || 1));
+      let e = Math.max(1, Math.min(n, parseInt(els.inpBatchEnd.value, 10) || n));
+      if (s > e) { const t = s; s = e; e = t; }
+      els.inpBatchStart.value = String(s);
+      els.inpBatchEnd.value = String(e);
+      return [s, e];
+    }
+
+    els.btnBatchUseLoop.addEventListener('click', () => {
+      if (!state.score) return;
+      els.inpBatchStart.value = String(state.loopStart);
+      els.inpBatchEnd.value = String(state.loopEnd);
+    });
+    els.btnBatchFromCur.addEventListener('click', () => {
+      if (!state.score) return;
+      els.inpBatchStart.value = String(state.selectedMeasure + 1);
+      els.inpBatchEnd.value = String(state.score.meta.numMeasures);
+    });
+    els.btnBatchAll.addEventListener('click', () => {
+      if (!state.score) return;
+      els.inpBatchStart.value = '1';
+      els.inpBatchEnd.value = String(state.score.meta.numMeasures);
+    });
+
+    els.chkBatchUniform.addEventListener('change', () => {
+      const uniform = els.chkBatchUniform.checked;
+      els.batchT1Wrap.classList.toggle('hidden', uniform);
+      els.lblBatchT0.innerHTML = uniform
+        ? '區間速度 <span class="lbl-note">（一次套用至所有選取小節）</span>'
+        : '起點速度 <span class="lbl-note">（區間起始小節速度）</span>';
+    });
+    els.slBatchT0.addEventListener('input', () => {
+      els.valBatchT0.textContent = els.slBatchT0.value + '%';
+    });
+    els.slBatchT1.addEventListener('input', () => {
+      els.valBatchT1.textContent = els.slBatchT1.value + '%';
+    });
+    els.chkBatchVol.addEventListener('change', () => {
+      els.batchVolWrap.classList.toggle('hidden', !els.chkBatchVol.checked);
+    });
+    els.slBatchVol.addEventListener('input', () => {
+      els.valBatchVol.textContent = els.slBatchVol.value + '%';
+    });
+
+    els.btnBatchApply.addEventListener('click', () => {
+      if (!state.score) return;
+      const [s, e] = sanitizeBatchRange();
+      const t0 = parseInt(els.slBatchT0.value, 10) || 100;
+      const t1 = els.chkBatchUniform.checked ? t0 : (parseInt(els.slBatchT1.value, 10) || t0);
+      const applyVol = els.chkBatchVol.checked;
+      const vol = parseInt(els.slBatchVol.value, 10) || 100;
+      const span = Math.max(1, e - s);
+      for (let m = s; m <= e; m++) {
+        const idx = m - 1;
+        const frac = (e === s) ? 0 : (m - s) / span;
+        state.measureTempo[idx] = Math.round(t0 + (t1 - t0) * frac);
+        if (applyVol) state.measureVol[idx] = vol;
+      }
+      syncInspectorUI();
+      renderTempoCurveOverlay();
+      savePracticeSettings();
+      const desc = els.chkBatchUniform.checked ? `${t0}%` : `${t0}% → ${t1}%`;
+      showToast(`已批量套用 m.${s}–${e} 速度：${desc}${applyVol ? `（音量 ${vol}%）` : ''}`);
+    });
+
+    els.btnBatchReset.addEventListener('click', () => {
+      if (!state.score) return;
+      const [s, e] = sanitizeBatchRange();
+      for (let m = s; m <= e; m++) {
+        const idx = m - 1;
+        state.measureTempo[idx] = 100;
+        state.measureBreath[idx] = 0;
+        state.measureVol[idx] = 100;
+      }
+      syncInspectorUI();
+      renderTempoCurveOverlay();
+      savePracticeSettings();
+      showToast(`已還原 m.${s}–${e} 為預設速度與力度`);
     });
 
     // Measure Inspector Controls
@@ -2035,6 +2187,7 @@
     global.addEventListener('resize', () => {
       clearTimeout(rTimer);
       rTimer = setTimeout(() => {
+        syncStickyOffset();
         const svg = els.scoreCanvas.querySelector('svg');
         if (svg && state.score) {
           build2DMeasureIndex(svg);
@@ -2058,6 +2211,7 @@
 
   function boot() {
     bindEvents();
+    syncStickyOffset();
     refreshLibraryUI();
 
     global.addEventListener('abcjs-ready', () => { if (state.score) renderScore(); });

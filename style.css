@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.0 — Scandinavian Flat Editorial Music Stand Styles */
+/* 弦樂練琴室 v1.1 — Scandinavian Flat Editorial Music Stand Styles */
 :root {
   --bg: #F3F0E8;
   --paper: #FDFCF9;
@@ -34,20 +34,25 @@ html, body {
 .right { text-align: right; }
 .flex-1 { flex: 1; }
 
-/* Topbar */
-.topbar {
+/* Unified Sticky Top Chrome */
+.sticky-top-wrap {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 3px 12px rgba(8, 32, 56, 0.06);
+}
+
+/* Topbar */
+.topbar {
+  background: rgba(255, 255, 255, 0.97);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line);
-  padding: 10px 16px;
+  padding: 9px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: 8px 14px;
 }
 
 .brand-area { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -382,11 +387,11 @@ html, body {
 
 /* Main Workspace */
 .workspace {
-  max-width: 1500px;
+  max-width: 1520px;
   margin: 14px auto 40px;
   padding: 0 14px;
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-columns: 296px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -396,14 +401,30 @@ html, body {
 .workspace.stand-mode .sidebar {
   display: none;
 }
-@media (max-width: 980px) {
-  .workspace { grid-template-columns: 1fr; }
-}
 
 .sidebar {
+  position: sticky;
+  top: calc(var(--sticky-top, 114px) + 12px);
+  max-height: calc(100vh - var(--sticky-top, 114px) - 22px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #CFC8BA transparent;
+}
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-thumb { background: #CFC8BA; border-radius: 999px; }
+
+@media (max-width: 980px) {
+  .workspace { grid-template-columns: 1fr; }
+  .sidebar {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+  }
 }
 .card {
   background: var(--panel);
@@ -863,4 +884,97 @@ html, body {
   font-weight: 600;
   z-index: 120;
   box-shadow: 0 6px 20px rgba(8, 32, 56, 0.25);
+}
+
+
+/* Inspector Mode Tabs & Batch Controls (v1.1) */
+.insp-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px;
+  margin-bottom: 10px;
+}
+.mode-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.mode-tab:hover { color: var(--ink); }
+.mode-tab.active {
+  background: var(--ink);
+  color: #FFFFFF;
+}
+
+.lbl-note {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: #6B7785;
+}
+.config-desc {
+  font-size: 0.73rem;
+  color: var(--muted);
+  margin: -4px 0 8px;
+  line-height: 1.4;
+}
+.batch-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.batch-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.batch-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.batch-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.click-hint {
+  margin-right: 4px;
+}
+
+/* Improved Draggable Tempo Node (v1.1) */
+.tempo-node {
+  width: 16px;
+  height: 16px;
+  cursor: ns-resize;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tempo-node::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+.tempo-node.dragging {
+  cursor: grabbing;
+  background: var(--accent);
+  border-color: #FFFFFF;
 }

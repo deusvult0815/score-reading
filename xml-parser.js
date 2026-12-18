@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.0.2 — Browser-Native MusicXML / MXL Parser & ABC Generator */
+/* 弦樂練琴室 v1.1 — Browser-Native MusicXML / MXL Parser & ABC Generator */
 (function (global) {
   'use strict';
 
@@ -654,8 +654,8 @@
       'L:1/8',
       'Q:1/4=' + Math.round(meta.baseTempo),
       'K:' + keyName,
-      '%%topspace 34',
-      '%%staffsep 58',
+      '%%topspace 40',
+      '%%staffsep 66',
       '%%sysstaffsep 44',
       '%%barnumbers 1',
       '%%staves [' + parts.map((_, idx) => idx + 1).join(' ') + ']'
@@ -680,8 +680,8 @@
         'L:1/8',
         'Q:1/4=' + Math.round(meta.baseTempo),
         'K:' + keyName + ' clef=' + p.clef,
-        '%%topspace 34',
-        '%%staffsep 62',
+        '%%topspace 40',
+        '%%staffsep 68',
         '%%barnumbers 1'
       ];
       systemLayout.forEach(sys => {

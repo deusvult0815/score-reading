@@ -1,9 +1,9 @@
-# 弦樂練琴室 v1.0.2（String Practice Studio）
+# 弦樂練琴室 v1.1（String Practice Studio）
 
 專為弦樂練習打造的純前端互動總譜播放器（模式 A：引擎上雲、樂譜留在自己本機，零版權風險、免安裝軟體）。
 
 ## 檔案結構
-- `index.html`：主介面骨架（左上角標示 `v1.0.2` 版號）
+- `index.html`：主介面骨架（左上角標示 `v1.1` 版號）
 - `style.css`：北歐極簡譜架排版樣式
 - `xml-parser.js`：瀏覽器原生 `.musicxml` / `.mxl` 解析器、反覆／D.S. 展開與平衡髮夾 ABC 轉譯器
 - `audio-engine.js`：零外部音源原生 Web Audio 柔和弦樂合成器、持續低音定音器（Drone）與節拍器
