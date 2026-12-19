@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.1 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.2 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -122,6 +122,10 @@
     score: null,
     viewMode: 'full',
     standMode: false,
+    sidebarCollapsed: false,
+    barsPerLineMode: 'auto',
+    barsPerLine: 4,
+    lastRenderWidth: 0,
     showTempoLane: true,
     showBall: true,
     metronomeOn: false,
@@ -180,9 +184,12 @@
   // =========================================================================
   const $ = id => document.getElementById(id);
   const els = {
+    dragOverlay: $('drag-overlay'),
     pieceTitle: $('piece-title'),
     pieceMeta: $('piece-meta'),
     btnPlay: $('btn-play'),
+    playIco: $('play-ico'),
+    playTxt: $('play-txt'),
     btnStop: $('btn-stop'),
     pillMeasure: $('pill-measure'),
     pillPass: $('pill-pass'),
@@ -193,6 +200,17 @@
     libraryCount: $('library-count'),
     btnOpenTone: $('btn-open-tone'),
     btnStandMode: $('btn-stand-mode'),
+    standBtnTxt: $('stand-btn-txt'),
+    btnToggleSidebar: $('btn-toggle-sidebar'),
+    sidebarToggleIco: $('sidebar-toggle-ico'),
+    sidebarToggleTxt: $('sidebar-toggle-txt'),
+    btnMobileTools: $('btn-mobile-tools'),
+    btnCloseSidebarMobile: $('btn-close-sidebar-mobile'),
+    standMiniMixer: $('stand-mini-mixer'),
+    btnZoomOut: $('btn-zoom-out'),
+    btnZoomIn: $('btn-zoom-in'),
+    btnZoomAuto: $('btn-zoom-auto'),
+    txtZoomBars: $('txt-zoom-bars'),
 
     slBaseBpm: $('sl-base-bpm'),
     valBaseBpm: $('val-base-bpm'),
@@ -218,7 +236,6 @@
     btnRepeats: $('btn-repeats'),
 
     workspace: $('workspace'),
-    dropZone: $('drop-zone'),
     btnDemoAdagio: $('btn-demo-adagio'),
     btnDemoRepeat: $('btn-demo-repeat'),
     btnResetMixer: $('btn-reset-mixer'),
@@ -547,11 +564,13 @@
 
   function flashPartDot(partId, delayMs) {
     setTimeout(() => {
-      const dot = $('dot-' + partId);
-      if (!dot) return;
-      dot.classList.add('speaking');
-      clearTimeout(dot._t);
-      dot._t = setTimeout(() => dot.classList.remove('speaking'), 150);
+      ['dot-' + partId, 'mini-dot-' + partId].forEach(id => {
+        const dot = $(id);
+        if (!dot) return;
+        dot.classList.add('speaking');
+        clearTimeout(dot._t);
+        dot._t = setTimeout(() => dot.classList.remove('speaking'), 150);
+      });
     }, Math.max(0, delayMs));
   }
 
@@ -811,7 +830,8 @@
   }
 
   function updateTransportUI() {
-    els.btnPlay.textContent = state.isPlaying ? '⏸ 暫停' : '▶ 播放';
+    els.playIco.textContent = state.isPlaying ? '⏸' : '▶';
+    els.playTxt.textContent = state.isPlaying ? '暫停' : '播放';
     els.btnPlay.classList.toggle('playing', state.isPlaying);
   }
 
@@ -821,154 +841,229 @@
   }
 
   // =========================================================================
-  // 6. Score Rendering, Locked 2D (abcjs-l, abcjs-m) Index & On-Score Tempo Curve
+  // 6. Per-System Multi-SVG Rendering (Fixes iPadOS 4096px Blank-Bottom Bug)
+  //    & Dynamic Zoom-Reflow (Zoom In -> fewer bars/line; Zoom Out -> more)
   // =========================================================================
+  const ZOOM_STEPS = [1, 2, 3, 4, 6];
+
+  function isPhoneViewport() {
+    return global.innerWidth <= 767;
+  }
+
+  function computeAutoBarsPerLine(stageWidth) {
+    if (stageWidth < 460) return 2;
+    if (stageWidth < 680) return 3;
+    return 4;
+  }
+
+  function getEffectiveBarsPerLine(stageWidth) {
+    if (state.barsPerLineMode === 'auto') {
+      return computeAutoBarsPerLine(stageWidth);
+    }
+    return state.barsPerLine;
+  }
+
+  function updateZoomUI(effBpl) {
+    const bpl = effBpl || state.barsPerLine;
+    els.txtZoomBars.textContent = state.barsPerLineMode === 'auto'
+      ? `自動 ${bpl}節`
+      : `${bpl} 節/行`;
+    els.btnZoomAuto.classList.toggle('active', state.barsPerLineMode === 'auto');
+  }
+
   function renderScore() {
     if (!state.score) return;
     const canvas = els.scoreCanvas;
+    const stageWidth = Math.max(260, Math.floor((els.scoreWrap.clientWidth || 340) - 14));
+    state.lastRenderWidth = stageWidth;
+
+    const effBpl = getEffectiveBarsPerLine(stageWidth);
+    state.barsPerLine = effBpl;
+    updateZoomUI(effBpl);
+
+    const compactNames = stageWidth < 580;
+    const built = NS.XmlParser.buildAbcSystems(
+      state.score.meta,
+      state.score.parts,
+      state.score.abcMeasuresByPart,
+      effBpl,
+      compactNames
+    );
+    state.score.systemLayout = built.systemLayout;
+    state.score.systems = built.systems;
+
     if (!global.ABCJS) {
-      renderFallbackSvg();
+      renderFallbackSvg(stageWidth);
       return;
     }
-    els.fallbackBanner.classList.add('hidden');
-    const abcText = state.viewMode === 'full'
-      ? state.score.abc.full
-      : (state.score.abc.parts[state.viewMode] || state.score.abc.full);
 
-    const width = Math.max(760, Math.min(1120, els.scoreWrap.clientWidth - 26));
+    els.fallbackBanner.classList.add('hidden');
     canvas.innerHTML = '';
-    try {
-      global.ABCJS.renderAbc(canvas, abcText, {
-        responsive: 'resize',
-        staffwidth: width,
-        add_classes: true,
-        paddingtop: 38,
-        paddingbottom: 24,
-        paddingleft: 14,
-        paddingright: 14,
-        wrap: null
-      });
-    } catch (e) {
-      console.error('ABCJS render error, falling back to built-in SVG:', e);
-      renderFallbackSvg();
+
+    let renderFailed = false;
+    built.systems.forEach((sys, sIdx) => {
+      const block = document.createElement('div');
+      block.className = 'abc-system-block';
+      block.dataset.sysIdx = String(sIdx);
+      block.dataset.startM = String(sys.startM);
+      block.dataset.count = String(sys.count);
+      canvas.appendChild(block);
+
+      const sysAbc = state.viewMode === 'full'
+        ? sys.fullAbc
+        : (sys.partAbcs[state.viewMode] || sys.fullAbc);
+
+      try {
+        global.ABCJS.renderAbc(block, sysAbc, {
+          responsive: 'resize',
+          staffwidth: stageWidth,
+          add_classes: true,
+          paddingtop: sIdx === 0 ? 12 : 34,
+          paddingbottom: 10,
+          paddingleft: 6,
+          paddingright: 6,
+          wrap: null
+        });
+      } catch (e) {
+        console.error('ABCJS system render error at sys ' + sIdx + ':', e);
+        renderFailed = true;
+      }
+    });
+
+    if (renderFailed) {
+      renderFallbackSvg(stageWidth);
       return;
     }
 
     requestAnimationFrame(() => {
-      const svg = canvas.querySelector('svg');
-      if (svg) {
-        build2DMeasureIndex(svg);
-        const ev = evaluateTempoAtBeat(state.currentBeat);
-        renderPlayheadVisuals({ beat: state.currentBeat, bpm: ev.bpm, isCountIn: false, countInNum: 0, isBreath: false }, false);
-      }
+      build2DMeasureIndex();
+      const ev = evaluateTempoAtBeat(state.currentBeat);
+      renderPlayheadVisuals({ beat: state.currentBeat, bpm: ev.bpm, isCountIn: false, countInNum: 0, isBreath: false }, false);
     });
   }
 
-  function renderFallbackSvg() {
+  function renderFallbackSvg(stageWidth) {
     els.fallbackBanner.classList.remove('hidden');
     const canvas = els.scoreCanvas;
-    const sysH = 108;
-    const padTop = 38, padLeft = 24, barW = 220;
-    const totalW = padLeft * 2 + barW * 4;
-    const totalH = padTop + state.score.systemLayout.length * sysH + 20;
+    canvas.innerHTML = '';
+    const totalW = Math.max(280, stageWidth || 680);
+    const sysH = 104;
 
-    let svg = `<svg viewBox="0 0 ${totalW} ${totalH}" width="${totalW}" height="${totalH}" xmlns="http://www.w3.org/2000/svg">`;
     state.score.systemLayout.forEach((sys, sIdx) => {
-      const y0 = padTop + sIdx * sysH;
+      const block = document.createElement('div');
+      block.className = 'abc-system-block';
+      block.dataset.sysIdx = String(sIdx);
+      block.dataset.startM = String(sys.startM);
+      block.dataset.count = String(sys.count);
+
+      const padLeft = 10;
+      const barW = Math.max(60, (totalW - padLeft * 2) / Math.max(1, sys.count));
+      let svg = `<svg viewBox="0 0 ${totalW} ${sysH}" width="${totalW}" height="${sysH}" xmlns="http://www.w3.org/2000/svg">`;
       for (let ln = 0; ln < 5; ln++) {
-        const yy = y0 + 26 + ln * 9;
+        const yy = 42 + ln * 9;
         svg += `<line x1="${padLeft}" y1="${yy}" x2="${padLeft + sys.count * barW}" y2="${yy}" stroke="#CBC4B5" stroke-width="1"/>`;
       }
       for (let b = 0; b < sys.count; b++) {
         const mIdx = sys.startM + b;
         const x0 = padLeft + b * barW;
         const mBeats = state.score.measureBeats[mIdx] || 4;
-        svg += `<g class="abcjs-l${sIdx} abcjs-m${b}">`;
-        svg += `<rect x="${x0}" y="${y0 + 18}" width="${barW}" height="56" fill="transparent" stroke="#DDD7CB" stroke-width="1"/>`;
-        svg += `<text x="${x0 + 6}" y="${y0 + 13}" font-size="11" font-weight="700" fill="#52606D">m.${mIdx + 1}</text>`;
+        svg += `<g class="abcjs-l0 abcjs-m${b}">`;
+        svg += `<rect x="${x0}" y="34" width="${barW}" height="56" fill="transparent" stroke="#DDD7CB" stroke-width="1"/>`;
+        svg += `<text x="${x0 + 5}" y="29" font-size="11" font-weight="700" fill="#52606D">m.${mIdx + 1}</text>`;
         const notes = (state.score.notesByMeasure[mIdx] || []).filter(n => state.viewMode === 'full' || n.p === state.viewMode);
         notes.forEach(n => {
           const pInfo = state.score.parts.find(p => p.id === n.p);
-          const cx = x0 + 12 + (n.sb / mBeats) * (barW - 22);
+          const cx = x0 + 10 + (n.sb / mBeats) * Math.max(12, barW - 20);
           const norm = Math.max(0, Math.min(1, (n.k - 36) / 48));
-          const cy = y0 + 66 - norm * 40;
-          svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.4" fill="${pInfo ? pInfo.color : '#082038'}" opacity="0.88"/>`;
+          const cy = 82 - norm * 40;
+          svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.2" fill="${pInfo ? pInfo.color : '#082038'}" opacity="0.88"/>`;
         });
         svg += `</g>`;
       }
+      svg += `</svg>`;
+      block.innerHTML = svg;
+      canvas.appendChild(block);
     });
-    svg += `</svg>`;
-    canvas.innerHTML = svg;
-    const svgEl = canvas.querySelector('svg');
-    if (svgEl) {
-      build2DMeasureIndex(svgEl);
+
+    requestAnimationFrame(() => {
+      build2DMeasureIndex();
       const ev = evaluateTempoAtBeat(state.currentBeat);
       renderPlayheadVisuals({ beat: state.currentBeat, bpm: ev.bpm, isCountIn: false, countInNum: 0, isBreath: false }, false);
-    }
+    });
   }
 
-  function build2DMeasureIndex(svgEl) {
+  function build2DMeasureIndex() {
     state.measureRects.clear();
+    if (!state.score) return;
     const wrap = els.scoreWrap;
     const wrapRect = wrap.getBoundingClientRect();
     const sl = wrap.scrollLeft;
     const st = wrap.scrollTop;
 
-    const groups = new Map();
-    svgEl.querySelectorAll('[class*="abcjs-l"][class*="abcjs-m"]').forEach(el => {
-      const cls = el.getAttribute('class') || '';
-      const lm = cls.match(/abcjs-l(\d+)/);
-      const mm = cls.match(/abcjs-m(\d+)/);
-      if (!lm || !mm) return;
-      const lVal = parseInt(lm[1], 10);
-      const mVal = parseInt(mm[1], 10);
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 && r.height <= 0) return;
+    const blocks = els.scoreCanvas.querySelectorAll('.abc-system-block');
+    blocks.forEach((block, fallbackSysIdx) => {
+      const svgEl = block.querySelector('svg');
+      if (!svgEl) return;
+      const sysIdx = parseInt(block.dataset.sysIdx, 10);
+      const startM = parseInt(block.dataset.startM, 10) || 0;
+      const count = parseInt(block.dataset.count, 10) || 0;
 
-      const x1 = r.left - wrapRect.left + sl;
-      const y1 = r.top - wrapRect.top + st;
-      const x2 = x1 + r.width;
-      const y2 = y1 + r.height;
-      const key = lVal + ':' + mVal;
+      const groups = new Map();
+      svgEl.querySelectorAll('[class*="abcjs-l"][class*="abcjs-m"]').forEach(el => {
+        const cls = el.getAttribute('class') || '';
+        const lm = cls.match(/abcjs-l(\d+)/);
+        const mm = cls.match(/abcjs-m(\d+)/);
+        if (!lm || !mm) return;
+        const lVal = parseInt(lm[1], 10);
+        const mVal = parseInt(mm[1], 10);
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 && r.height <= 0) return;
 
-      if (!groups.has(key)) {
-        groups.set(key, { l: lVal, m: mVal, x1, y1, x2, y2 });
-      } else {
-        const g = groups.get(key);
-        if (x1 < g.x1) g.x1 = x1;
-        if (y1 < g.y1) g.y1 = y1;
-        if (x2 > g.x2) g.x2 = x2;
-        if (y2 > g.y2) g.y2 = y2;
-      }
-    });
+        const x1 = r.left - wrapRect.left + sl;
+        const y1 = r.top - wrapRect.top + st;
+        const x2 = x1 + r.width;
+        const y2 = y1 + r.height;
+        const key = lVal + ':' + mVal;
 
-    const sorted = Array.from(groups.values()).sort((a, b) => (a.l - b.l) || (a.m - b.m));
-    const lineY = new Map();
-    sorted.forEach(g => {
-      if (!lineY.has(g.l)) lineY.set(g.l, { y1: g.y1, y2: g.y2 });
-      else {
-        const ly = lineY.get(g.l);
-        if (g.y1 < ly.y1) ly.y1 = g.y1;
-        if (g.y2 > ly.y2) ly.y2 = g.y2;
-      }
-    });
-
-    sorted.forEach((g, idx) => {
-      if (idx >= state.score.meta.numMeasures) return;
-      const ly = lineY.get(g.l);
-      state.measureRects.set(idx, {
-        mIdx: idx,
-        sysIdx: g.l,
-        x: Math.max(0, g.x1 - 4),
-        y: Math.max(0, ly.y1 - 4),
-        w: Math.max(24, (g.x2 - g.x1) + 8),
-        h: Math.max(36, (ly.y2 - ly.y1) + 8)
+        if (!groups.has(key)) {
+          groups.set(key, { l: lVal, m: mVal, x1, y1, x2, y2 });
+        } else {
+          const g = groups.get(key);
+          if (x1 < g.x1) g.x1 = x1;
+          if (y1 < g.y1) g.y1 = y1;
+          if (x2 > g.x2) g.x2 = x2;
+          if (y2 > g.y2) g.y2 = y2;
+        }
       });
+
+      const sorted = Array.from(groups.values()).sort((a, b) => (a.l - b.l) || (a.m - b.m));
+      if (!sorted.length) return;
+
+      let sysY1 = Infinity, sysY2 = -Infinity;
+      sorted.forEach(g => {
+        if (g.y1 < sysY1) sysY1 = g.y1;
+        if (g.y2 > sysY2) sysY2 = g.y2;
+      });
+
+      const limit = Math.min(count, sorted.length);
+      for (let k = 0; k < limit; k++) {
+        const mIdx = startM + k;
+        if (mIdx >= state.score.meta.numMeasures) break;
+        const g = sorted[k];
+        state.measureRects.set(mIdx, {
+          mIdx,
+          sysIdx: isNaN(sysIdx) ? fallbackSysIdx : sysIdx,
+          x: Math.max(0, g.x1 - 3),
+          y: Math.max(0, sysY1 - 4),
+          w: Math.max(22, (g.x2 - g.x1) + 6),
+          h: Math.max(36, (sysY2 - sysY1) + 8)
+        });
+      }
     });
 
     renderHitboxes();
     renderTempoCurveOverlay();
-    els.txtIndexDiag.textContent = `雙維度座標索引 (abcjs-l, abcjs-m)：已鎖定 ${state.measureRects.size}/${state.score.meta.numMeasures} 小節（${lineY.size} 行）`;
+    els.txtIndexDiag.textContent = `分行獨立 SVG 索引：已鎖定 ${state.measureRects.size}/${state.score.meta.numMeasures} 小節（${blocks.length} 行 · 每行 ${state.barsPerLine} 節）`;
   }
 
   function renderHitboxes() {
@@ -1226,11 +1321,11 @@
     }
 
     // Header pills
-    els.pillMeasure.textContent = `m. ${String(info.mIdx + 1).padStart(2, '0')} / ${state.score.meta.numMeasures}`;
+    els.pillMeasure.textContent = `m.${String(info.mIdx + 1).padStart(2, '0')}/${state.score.meta.numMeasures}`;
     els.pillPass.textContent = vs.isCountIn
       ? `預備拍 ${vs.countInNum}/${state.countInBeats}`
       : (vs.isBreath ? '∨ 氣口呼吸' : (info.slot.label || '主奏'));
-    els.pillBpm.textContent = vs.bpm.toFixed(1) + ' BPM';
+    els.pillBpm.textContent = Math.round(vs.bpm) + ' BPM';
 
     // Beat pips
     const pips = els.beatDots.querySelectorAll('.beat-pip');
@@ -1244,7 +1339,7 @@
     if (document.activeElement !== els.slScrub) {
       els.slScrub.value = vs.beat.toFixed(2);
     }
-    els.txtStep.textContent = `步驟 ${info.slotIdx + 1}/${state.activeSeq.length}`;
+    els.txtStep.textContent = `${info.slotIdx + 1}/${state.activeSeq.length}`;
     const sec = estimateTimeSecAtBeat(vs.beat);
     const mm = Math.floor(sec / 60);
     const ss = Math.floor(sec % 60);
@@ -1454,17 +1549,89 @@
       });
       bm.addEventListener('click', () => {
         audio.partMute[p.id] = !audio.partMute[p.id];
-        bm.classList.toggle('mute-on', audio.partMute[p.id]);
+        syncMixerButtonsUI();
         audio.updateMix();
         savePracticeSettings();
       });
       bs.addEventListener('click', () => {
         audio.partSolo[p.id] = !audio.partSolo[p.id];
-        bs.classList.toggle('solo-on', audio.partSolo[p.id]);
+        syncMixerButtonsUI();
         audio.updateMix();
         savePracticeSettings();
       });
     });
+    buildMiniMixerUI();
+  }
+
+  function buildMiniMixerUI() {
+    els.standMiniMixer.innerHTML = '';
+    if (!state.score || state.score.parts.length <= 1) {
+      els.standMiniMixer.classList.add('hidden');
+      return;
+    }
+    state.score.parts.forEach(p => {
+      const chip = document.createElement('div');
+      chip.className = 'mini-mix-chip';
+      chip.innerHTML = `
+        <span id="mini-dot-${p.id}" class="part-dot" style="background:${p.color};"></span>
+        <span class="mini-mix-name" title="${p.zh}">${p.zh}</span>
+        <button id="mini-mute-${p.id}" class="ms-btn ${audio.partMute[p.id] ? 'mute-on' : ''}" type="button" title="靜音 ${p.zh}">M</button>
+        <button id="mini-solo-${p.id}" class="ms-btn ${audio.partSolo[p.id] ? 'solo-on' : ''}" type="button" title="獨奏 ${p.zh}">S</button>
+      `;
+      els.standMiniMixer.appendChild(chip);
+      $('mini-mute-' + p.id).addEventListener('click', () => {
+        audio.partMute[p.id] = !audio.partMute[p.id];
+        syncMixerButtonsUI();
+        audio.updateMix();
+        savePracticeSettings();
+      });
+      $('mini-solo-' + p.id).addEventListener('click', () => {
+        audio.partSolo[p.id] = !audio.partSolo[p.id];
+        syncMixerButtonsUI();
+        audio.updateMix();
+        savePracticeSettings();
+      });
+    });
+    updateLayoutUI();
+  }
+
+  function syncMixerButtonsUI() {
+    if (!state.score) return;
+    state.score.parts.forEach(p => {
+      const bm = $('mute-' + p.id);
+      const bs = $('solo-' + p.id);
+      const mbm = $('mini-mute-' + p.id);
+      const mbs = $('mini-solo-' + p.id);
+      if (bm) bm.classList.toggle('mute-on', !!audio.partMute[p.id]);
+      if (bs) bs.classList.toggle('solo-on', !!audio.partSolo[p.id]);
+      if (mbm) mbm.classList.toggle('mute-on', !!audio.partMute[p.id]);
+      if (mbs) mbs.classList.toggle('solo-on', !!audio.partSolo[p.id]);
+    });
+  }
+
+  function updateLayoutUI() {
+    const phone = isPhoneViewport();
+    document.body.classList.toggle('stand-mode', state.standMode);
+    document.body.classList.toggle('sidebar-collapsed', !state.standMode && state.sidebarCollapsed && !phone);
+
+    els.btnStandMode.classList.toggle('active', state.standMode);
+    els.btnStandMode.setAttribute('aria-pressed', String(state.standMode));
+    els.standBtnTxt.textContent = state.standMode ? '離開譜架' : '譜架模式';
+
+    if (phone) {
+      els.sidebarToggleIco.textContent = '🎛️';
+      els.sidebarToggleTxt.textContent = '混音調速';
+    } else {
+      els.sidebarToggleIco.textContent = state.sidebarCollapsed ? '▶' : '◀';
+      els.sidebarToggleTxt.textContent = state.sidebarCollapsed ? '展開側欄' : '收合側欄';
+    }
+    els.btnToggleSidebar.classList.toggle('hidden', state.standMode);
+
+    // Show top inline M/S mini-mixer whenever in Stand Mode, sidebar collapsed, or Phone
+    const hasMulti = !!(state.score && state.score.parts.length > 1);
+    const showMini = hasMulti && (state.standMode || state.sidebarCollapsed || phone);
+    els.standMiniMixer.classList.toggle('hidden', !showMini);
+    syncStickyOffset();
   }
 
   function buildViewTabs() {
@@ -1670,12 +1837,20 @@
   // 10. Drawers & Event Binding
   // =========================================================================
   function openDrawer(drawerEl) {
+    document.body.classList.remove('mobile-sidebar-open');
     els.drawerLibrary.classList.add('hidden');
     els.drawerTone.classList.add('hidden');
     els.drawerBackdrop.classList.remove('hidden');
     drawerEl.classList.remove('hidden');
   }
+  function openMobileSidebar() {
+    els.drawerLibrary.classList.add('hidden');
+    els.drawerTone.classList.add('hidden');
+    els.drawerBackdrop.classList.remove('hidden');
+    document.body.classList.add('mobile-sidebar-open');
+  }
   function closeDrawers() {
+    document.body.classList.remove('mobile-sidebar-open');
     els.drawerBackdrop.classList.add('hidden');
     els.drawerLibrary.classList.add('hidden');
     els.drawerTone.classList.add('hidden');
@@ -1695,19 +1870,22 @@
       e.target.value = '';
     });
 
-    ['dragenter', 'dragover'].forEach(evName => {
-      document.addEventListener(evName, e => {
-        e.preventDefault();
-        els.dropZone.classList.add('dragover');
-      });
+    let dragDepth = 0;
+    document.addEventListener('dragenter', e => {
+      e.preventDefault();
+      dragDepth++;
+      if (els.dragOverlay) els.dragOverlay.classList.remove('hidden');
     });
-    ['dragleave', 'drop'].forEach(evName => {
-      document.addEventListener(evName, e => {
-        e.preventDefault();
-        els.dropZone.classList.remove('dragover');
-      });
+    document.addEventListener('dragover', e => { e.preventDefault(); });
+    document.addEventListener('dragleave', e => {
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0 && els.dragOverlay) els.dragOverlay.classList.add('hidden');
     });
     document.addEventListener('drop', e => {
+      e.preventDefault();
+      dragDepth = 0;
+      if (els.dragOverlay) els.dragOverlay.classList.add('hidden');
       if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
         handleFileObject(e.dataTransfer.files[0]);
       }
@@ -1715,25 +1893,75 @@
 
     els.btnDemoAdagio.addEventListener('click', () => {
       loadScoreFromXml(NS.XmlParser.makeDemoXml('adagio'), 'Demo_Adagio.musicxml', false);
+      closeDrawers();
       showToast('已載入示範曲：抒情柔板四重奏');
     });
     els.btnDemoRepeat.addEventListener('click', () => {
       loadScoreFromXml(NS.XmlParser.makeDemoXml('repeat'), 'Demo_Repeat.musicxml', false);
+      closeDrawers();
       showToast('已載入示範曲：巴洛克卡農（含反覆記號）');
     });
 
-    // Drawers & Stand Mode
+    // Drawers, Stand Mode, Sidebar Collapse & Mobile Tools
     els.btnOpenLibrary.addEventListener('click', () => { refreshLibraryUI(); openDrawer(els.drawerLibrary); });
     els.btnCloseLibrary.addEventListener('click', closeDrawers);
     els.btnOpenTone.addEventListener('click', () => openDrawer(els.drawerTone));
     els.btnCloseTone.addEventListener('click', closeDrawers);
     els.drawerBackdrop.addEventListener('click', closeDrawers);
+    els.btnCloseSidebarMobile.addEventListener('click', closeDrawers);
 
     els.btnStandMode.addEventListener('click', () => {
       state.standMode = !state.standMode;
-      els.workspace.classList.toggle('stand-mode', state.standMode);
-      els.btnStandMode.classList.toggle('active', state.standMode);
-      setTimeout(renderScore, 80);
+      document.body.classList.remove('mobile-tools-open');
+      closeDrawers();
+      updateLayoutUI();
+      setTimeout(() => { syncStickyOffset(); renderScore(); }, 70);
+    });
+
+    els.btnToggleSidebar.addEventListener('click', () => {
+      if (isPhoneViewport()) {
+        if (document.body.classList.contains('mobile-sidebar-open')) closeDrawers();
+        else openMobileSidebar();
+      } else {
+        state.sidebarCollapsed = !state.sidebarCollapsed;
+        updateLayoutUI();
+        setTimeout(() => { syncStickyOffset(); renderScore(); }, 70);
+      }
+    });
+
+    els.btnMobileTools.addEventListener('click', () => {
+      const open = document.body.classList.toggle('mobile-tools-open');
+      els.btnMobileTools.classList.toggle('active', open);
+      els.btnMobileTools.setAttribute('aria-expanded', String(open));
+      syncStickyOffset();
+    });
+
+    // Dynamic Zoom-Reflow (Zoom In -> fewer bars/line; Zoom Out -> more bars/line)
+    els.btnZoomIn.addEventListener('click', () => {
+      if (!state.score) return;
+      const idx = ZOOM_STEPS.indexOf(state.barsPerLine);
+      const curIdx = idx >= 0 ? idx : ZOOM_STEPS.findIndex(v => v >= state.barsPerLine);
+      const nextIdx = Math.max(0, (curIdx >= 0 ? curIdx : 3) - 1);
+      state.barsPerLineMode = 'manual';
+      state.barsPerLine = ZOOM_STEPS[nextIdx];
+      renderScore();
+      showToast(`已放大譜面：每行 ${state.barsPerLine} 小節`);
+    });
+    els.btnZoomOut.addEventListener('click', () => {
+      if (!state.score) return;
+      const idx = ZOOM_STEPS.indexOf(state.barsPerLine);
+      const curIdx = idx >= 0 ? idx : ZOOM_STEPS.findIndex(v => v >= state.barsPerLine);
+      const nextIdx = Math.min(ZOOM_STEPS.length - 1, (curIdx >= 0 ? curIdx : 3) + 1);
+      state.barsPerLineMode = 'manual';
+      state.barsPerLine = ZOOM_STEPS[nextIdx];
+      renderScore();
+      showToast(`已縮小譜面：每行 ${state.barsPerLine} 小節`);
+    });
+    els.btnZoomAuto.addEventListener('click', () => {
+      if (!state.score) return;
+      state.barsPerLineMode = 'auto';
+      renderScore();
+      showToast(`已恢復自動排版：每行 ${state.barsPerLine} 小節`);
     });
 
     // Tempo & Presets
@@ -2187,14 +2415,17 @@
     global.addEventListener('resize', () => {
       clearTimeout(rTimer);
       rTimer = setTimeout(() => {
-        syncStickyOffset();
-        const svg = els.scoreCanvas.querySelector('svg');
-        if (svg && state.score) {
-          build2DMeasureIndex(svg);
+        updateLayoutUI();
+        if (!state.score) return;
+        const curW = Math.max(260, Math.floor((els.scoreWrap.clientWidth || 340) - 14));
+        if (Math.abs(curW - state.lastRenderWidth) > 36) {
+          renderScore();
+        } else {
+          build2DMeasureIndex();
           const ev = evaluateTempoAtBeat(state.currentBeat);
           renderPlayheadVisuals({ beat: state.currentBeat, bpm: ev.bpm, isCountIn: false, countInNum: 0, isBreath: false }, false);
         }
-      }, 180);
+      }, 200);
     });
   }
 
@@ -2211,7 +2442,7 @@
 
   function boot() {
     bindEvents();
-    syncStickyOffset();
+    updateLayoutUI();
     refreshLibraryUI();
 
     global.addEventListener('abcjs-ready', () => { if (state.score) renderScore(); });

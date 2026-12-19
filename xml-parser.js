@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.1 — Browser-Native MusicXML / MXL Parser & ABC Generator */
+/* 弦樂練琴室 v1.2 — Browser-Native MusicXML / MXL Parser & ABC Generator */
 (function (global) {
   'use strict';
 
@@ -367,11 +367,16 @@
     const out = [];
     let divisions = 4;
     let fifths = 0;
+    let beats = 4;
+    let beatType = 4;
     let keyMap = keyAlterMap(0);
     let openSlurs = 0;
     let openWedge = null; // 'cresc' | 'dim' | null
 
     measures.forEach((m, mIdx) => {
+      const slursBefore = openSlurs;
+      const wedgeBefore = openWedge;
+
       const attr = m.querySelector('attributes');
       if (attr) {
         const dEl = attr.querySelector('divisions');
@@ -380,6 +385,12 @@
         if (kEl) {
           fifths = parseInt(kEl.textContent, 10) || 0;
           keyMap = keyAlterMap(fifths);
+        }
+        const bEl = attr.querySelector('time > beats');
+        const btEl = attr.querySelector('time > beat-type');
+        if (bEl && btEl) {
+          beats = parseInt(bEl.textContent, 10) || beats;
+          beatType = parseInt(btEl.textContent, 10) || beatType;
         }
       }
 
@@ -400,13 +411,12 @@
       });
 
       const activeAlter = {};
-      const items = []; // { token, noSpaceAfter, isChordMember }
+      const items = [];
       let pendingPre = [];
       let pendingCloseWedge = null;
       let trailingDS = '';
       let voice1Only = true;
 
-      // Walk children in document order (voice 1 only for clean ABC rendering)
       const children = Array.from(m.children);
       let inTuplet = false;
       let tupletRemain = 0;
@@ -439,7 +449,6 @@
               pendingPre.push('!>(!');
               openWedge = 'dim';
             } else if (wt === 'stop' && openWedge) {
-              // Attach stop to the LAST emitted note so trailing stops never get lost!
               const closeTag = openWedge === 'cresc' ? '!<)!' : '!>)!';
               if (items.length > 0) {
                 items[items.length - 1].postWedge = (items[items.length - 1].postWedge || '') + closeTag;
@@ -480,7 +489,6 @@
           const actualNotes = timeMod ? parseInt((timeMod.querySelector('actual-notes') || {}).textContent || '3', 10) : 1;
           const normalNotes = timeMod ? parseInt((timeMod.querySelector('normal-notes') || {}).textContent || '2', 10) : 1;
 
-          // Duration in 1/8 notes (written duration for triplets!)
           let durEighths = (durDiv / divisions) * 2;
           if (timeMod && actualNotes === 3 && normalNotes === 2) {
             durEighths = durEighths * 1.5;
@@ -536,13 +544,11 @@
             if (t.getAttribute('type') === 'start') tieStart = true;
           });
 
-          // Track balanced slurs strictly
           const actualStarts = slurStartCount;
           openSlurs += actualStarts;
           const actualStops = Math.min(openSlurs, slurStopCount);
           openSlurs -= actualStops;
 
-          // Triplet prefix
           let tripPrefix = '';
           if (timeMod && actualNotes === 3 && normalNotes === 2) {
             if (!inTuplet) {
@@ -591,7 +597,6 @@
         }
       }
 
-      // If final measure, close any remaining open wedge or slur cleanly!
       if (mIdx === measures.length - 1) {
         if (openWedge && items.length > 0) {
           items[items.length - 1].postWedge += (openWedge === 'cresc' ? '!<)!' : '!>)!');
@@ -603,7 +608,6 @@
         }
       }
 
-      // Assemble ABC measure string (put postWedge BEFORE the last note so abcjs closes cleanly on that note!)
       let body = '';
       for (let k = 0; k < items.length; k++) {
         const it = items[k];
@@ -614,86 +618,128 @@
         if (!it.noSpaceAfter && k < items.length - 1) body += ' ';
       }
       if (!body.trim()) body = 'z8';
-      out.push({ leftBar, body: body.trim(), rightBar: trailingDS + rightBar });
+
+      out.push({
+        leftBar,
+        body: body.trim(),
+        rightBar: trailingDS + rightBar,
+        fifths,
+        beats,
+        beatType,
+        slursBefore,
+        slursAfter: openSlurs,
+        wedgeBefore,
+        wedgeAfter: openWedge
+      });
     });
 
     return out;
   }
 
-  function buildAbcStrings(meta, parts, abcMeasuresByPart, barsPerLine) {
-    const keyName = FIFTHS_TO_KEY[String(meta.fifths)] || 'C';
-    const timeStr = meta.beatsPerMeasure + '/' + meta.beatType;
+  // Build self-contained Per-System ABC chunks (solves iPadOS WebKit 4096px SVG blank-bottom bug & enables instant Zoom/barsPerLine reflow!)
+  function buildAbcSystems(meta, parts, abcMeasuresByPart, barsPerLine, compactNames) {
+    const bpl = Math.max(1, Math.min(8, parseInt(barsPerLine, 10) || 4));
     const totalM = meta.numMeasures;
-
     const systemLayout = [];
-    for (let s = 0; s < totalM; s += barsPerLine) {
-      systemLayout.push({ startM: s, count: Math.min(barsPerLine, totalM - s) });
+    for (let s = 0; s < totalM; s += bpl) {
+      systemLayout.push({ startM: s, count: Math.min(bpl, totalM - s) });
     }
 
-    function formatRange(mList, start, count) {
+    function formatSystemRange(mList, start, count) {
       const segs = [];
       for (let i = start; i < start + count; i++) {
         const m = mList[i];
         if (!m) continue;
+        let body = m.body;
+        // Re-open any slur or wedge carried over from previous system
         if (i === start) {
-          segs.push((m.leftBar || '') + m.body + ' ' + m.rightBar);
+          let prefix = '';
+          if (m.wedgeBefore === 'cresc') prefix += '!<(!';
+          else if (m.wedgeBefore === 'dim') prefix += '!>(!';
+          if (m.slursBefore > 0) prefix += '('.repeat(Math.min(2, m.slursBefore));
+          if (prefix) body = prefix + body;
+        }
+        // Close any slur or wedge left open at end of this system so SVG stays strictly balanced
+        if (i === start + count - 1) {
+          let suffix = '';
+          if (m.slursAfter > 0) suffix += ')'.repeat(Math.min(2, m.slursAfter));
+          if (m.wedgeAfter === 'cresc') body = body + ' !<)!';
+          else if (m.wedgeAfter === 'dim') body = body + ' !>)!';
+          if (suffix) body = body + suffix;
+        }
+        if (i === start) {
+          segs.push((m.leftBar || '') + body + ' ' + m.rightBar);
         } else {
-          if (m.leftBar === '|:') segs.push(':' + m.body + ' ' + m.rightBar);
-          else segs.push(m.body + ' ' + m.rightBar);
+          if (m.leftBar === '|:') segs.push(':' + body + ' ' + m.rightBar);
+          else segs.push(body + ' ' + m.rightBar);
         }
       }
       return segs.join(' ');
     }
 
-    // Full score ABC (with generous %%topspace and %%staffsep for the On-Score Tempo Curve Lane!)
-    const fullLines = [
-      'X:1',
-      'T:' + meta.title,
-      'C:' + (meta.composer || ''),
-      'M:' + timeStr,
-      'L:1/8',
-      'Q:1/4=' + Math.round(meta.baseTempo),
-      'K:' + keyName,
-      '%%topspace 40',
-      '%%staffsep 66',
-      '%%sysstaffsep 44',
-      '%%barnumbers 1',
-      '%%staves [' + parts.map((_, idx) => idx + 1).join(' ') + ']'
-    ];
-    parts.forEach((p, idx) => {
-      fullLines.push(`V:${idx + 1} name="${p.zh}" snm="${p.abbr}" clef=${p.clef}`);
-    });
-    systemLayout.forEach(sys => {
+    const p1List = abcMeasuresByPart[parts[0].id] || [];
+    const systems = systemLayout.map((sys, sIdx) => {
+      const firstM = p1List[sys.startM] || {};
+      const sysFifths = firstM.fifths !== undefined ? firstM.fifths : meta.fifths;
+      const sysKey = FIFTHS_TO_KEY[String(sysFifths)] || 'C';
+      const sysTime = (firstM.beats || meta.beatsPerMeasure) + '/' + (firstM.beatType || meta.beatType);
+      const isFirst = sIdx === 0;
+
+      // Full score ABC for this single system
+      const fullLines = ['X:1'];
+      if (isFirst) {
+        fullLines.push('T:' + meta.title);
+        if (meta.composer) fullLines.push('C:' + meta.composer);
+        fullLines.push('Q:1/4=' + Math.round(meta.baseTempo));
+      }
+      fullLines.push('M:' + sysTime);
+      fullLines.push('L:1/8');
+      fullLines.push('K:' + sysKey);
+      fullLines.push('%%topspace ' + (isFirst ? '14' : '6'));
+      if (isFirst) fullLines.push('%%musicspace 36');
+      fullLines.push('%%sysstaffsep ' + (compactNames ? '36' : '42'));
+      fullLines.push('%%barnumbers 1');
+      if (!isFirst) fullLines.push('%%setbarnb ' + (sys.startM + 1));
+      fullLines.push('%%staves [' + parts.map((_, idx) => idx + 1).join(' ') + ']');
+
       parts.forEach((p, idx) => {
-        fullLines.push(`[V:${idx + 1}] ` + formatRange(abcMeasuresByPart[p.id], sys.startM, sys.count));
+        const lbl = (isFirst && !compactNames) ? p.zh : p.abbr;
+        fullLines.push(`V:${idx + 1} name="${lbl}" snm="${p.abbr}" clef=${p.clef}`);
       });
+      parts.forEach((p, idx) => {
+        fullLines.push(`[V:${idx + 1}] ` + formatSystemRange(abcMeasuresByPart[p.id], sys.startM, sys.count));
+      });
+
+      // Individual part ABCs for this single system
+      const partAbcs = {};
+      parts.forEach(p => {
+        const pLines = ['X:1'];
+        if (isFirst) {
+          pLines.push('T:' + meta.title + ' — ' + p.zh);
+          if (meta.composer) pLines.push('C:' + meta.composer);
+          pLines.push('Q:1/4=' + Math.round(meta.baseTempo));
+        }
+        pLines.push('M:' + sysTime);
+        pLines.push('L:1/8');
+        pLines.push('K:' + sysKey + ' clef=' + p.clef);
+        pLines.push('%%topspace ' + (isFirst ? '14' : '6'));
+        if (isFirst) pLines.push('%%musicspace 36');
+        pLines.push('%%barnumbers 1');
+        if (!isFirst) pLines.push('%%setbarnb ' + (sys.startM + 1));
+        pLines.push(formatSystemRange(abcMeasuresByPart[p.id], sys.startM, sys.count));
+        partAbcs[p.id] = pLines.join('\n');
+      });
+
+      return {
+        sysIdx: sIdx,
+        startM: sys.startM,
+        count: sys.count,
+        fullAbc: fullLines.join('\n'),
+        partAbcs
+      };
     });
 
-    // Individual part ABCs
-    const partAbcs = {};
-    parts.forEach(p => {
-      const pLines = [
-        'X:1',
-        'T:' + meta.title + ' — ' + p.zh,
-        'C:' + (meta.composer || ''),
-        'M:' + timeStr,
-        'L:1/8',
-        'Q:1/4=' + Math.round(meta.baseTempo),
-        'K:' + keyName + ' clef=' + p.clef,
-        '%%topspace 40',
-        '%%staffsep 68',
-        '%%barnumbers 1'
-      ];
-      systemLayout.forEach(sys => {
-        pLines.push(formatRange(abcMeasuresByPart[p.id], sys.startM, sys.count));
-      });
-      partAbcs[p.id] = pLines.join('\n');
-    });
-
-    return {
-      systemLayout,
-      abc: { full: fullLines.join('\n'), parts: partAbcs }
-    };
+    return { systemLayout, systems };
   }
 
   // =========================================================================
@@ -1008,7 +1054,7 @@
       hasRepeatJumps
     };
 
-    const { systemLayout, abc } = buildAbcStrings(meta, parts, abcMeasuresByPart, 4);
+    const { systemLayout, systems } = buildAbcSystems(meta, parts, abcMeasuresByPart, 4, false);
 
     return {
       meta,
@@ -1020,8 +1066,9 @@
       measureFermatas,
       rehearsals,
       notesByMeasure,
+      abcMeasuresByPart,
       systemLayout,
-      abc
+      systems
     };
   }
 
@@ -1349,6 +1396,7 @@
   NS.XmlParser = {
     extractXmlFromMxl,
     parseMusicXml,
+    buildAbcSystems,
     makeDemoXml
   };
 })(window);

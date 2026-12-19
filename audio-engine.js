@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.1 — Pure Native Web Audio String Synthesizer, Drone & 25ms Lookahead Engine */
+/* 弦樂練琴室 v1.2 — Pure Native Web Audio String Synthesizer, Drone & 25ms Lookahead Engine */
 (function (global) {
   'use strict';
 
@@ -306,18 +306,13 @@
       }
 
       if (note.tr > 0) {
-        const strokeHz = note.tr >= 3 ? 11.2 : (note.tr === 2 ? 8.2 : 5.8);
-        const count = Math.max(2, Math.floor(durSec * strokeHz));
-        const step = durSec / count;
-        for (let i = 0; i < count; i++) {
-          const frac = i / Math.max(1, count - 1);
-          const v = v0 + (v1 - v0) * frac;
-          this._playBowedVoice(
-            freq, audioTime + i * step, step * 1.18,
-            pGain * v * 0.84, pGain * v * 0.78,
-            bus.gainNode, profile, true, 0.35
-          );
-        }
+        const playDur = Math.max(0.10, durSec * Math.max(0.92, this.gate));
+        const tremHz = note.tr >= 3 ? 7.8 : (note.tr === 2 ? 6.0 : 4.4);
+        this._playTremoloVoice(
+          freq, audioTime, playDur,
+          pGain * v0 * 0.92, pGain * v1 * 0.92,
+          bus.gainNode, profile, tremHz
+        );
         return;
       }
 
@@ -414,6 +409,96 @@
       oscTri.onended = () => {
         this.activeVoices.delete(handle);
         try { env.disconnect(); } catch (_) {}
+      };
+    }
+
+
+    // Smooth Continuous Bowed Tremolo (1 continuous voice + AM/Filter LFO -> zero crackle/clipping on iPad/mobile)
+    _playTremoloVoice(freq, t0, dur, amp0, amp1, dest, profile, tremHz) {
+      const ctx = this.ctx;
+      const tStart = Math.max(ctx.currentTime + 0.002, t0);
+
+      const oscTri = ctx.createOscillator();
+      const oscSaw = ctx.createOscillator();
+      const oscSin = ctx.createOscillator();
+      oscTri.type = 'triangle';
+      oscSaw.type = 'sawtooth';
+      oscSin.type = 'sine';
+
+      const detune = profile === 'bass' ? 2.6 : 3.8;
+      oscTri.frequency.setValueAtTime(freq, tStart);
+      oscSaw.frequency.setValueAtTime(freq, tStart);
+      oscSin.frequency.setValueAtTime(freq, tStart);
+      oscSaw.detune.setValueAtTime(detune, tStart);
+      oscTri.detune.setValueAtTime(-detune * 0.5, tStart);
+
+      const gTri = ctx.createGain(); gTri.gain.value = profile === 'bass' ? 0.62 : 0.54;
+      const gSaw = ctx.createGain(); gSaw.gain.value = profile === 'bass' ? 0.20 : 0.24;
+      const gSin = ctx.createGain(); gSin.gain.value = 0.28;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      const warmMult = 0.50 + this.warmth * 1.05;
+      const baseCut = profile === 'bass' ? 400 : (profile === 'cello' ? 840 : (profile === 'viola' ? 1320 : 1900));
+      const dynBright = 0.68 + Math.min(1.0, (amp0 + amp1) * 1.6) * 0.58;
+      const cut = Math.min(4000, Math.max(220, Math.max(freq * 2.4, baseCut * warmMult * dynBright)));
+      lp.frequency.setValueAtTime(cut, tStart);
+      lp.Q.value = 0.72;
+
+      const body = ctx.createBiquadFilter();
+      body.type = 'peaking';
+      body.frequency.value = profile === 'bass' ? 130 : (profile === 'cello' ? 230 : (profile === 'viola' ? 360 : 520));
+      body.Q.value = 1.0;
+      body.gain.value = 2.4;
+
+      // Smooth bow-stroke Amplitude Modulation (never hits 0, zero clicks)
+      const tremGain = ctx.createGain();
+      tremGain.gain.setValueAtTime(0.78, tStart);
+
+      const amLfo = ctx.createOscillator();
+      amLfo.type = 'sine';
+      amLfo.frequency.setValueAtTime(tremHz, tStart);
+      const amDepth = ctx.createGain();
+      amDepth.gain.setValueAtTime(0.20, tStart); // smoothly oscillates 0.58 .. 0.98
+
+      // Gentle bow-brightness shimmer synced to same LFO
+      const filtDepth = ctx.createGain();
+      filtDepth.gain.setValueAtTime(Math.min(420, cut * 0.18), tStart);
+
+      amLfo.connect(amDepth);
+      amDepth.connect(tremGain.gain);
+      amLfo.connect(filtDepth);
+      filtDepth.connect(lp.frequency);
+
+      const env = ctx.createGain();
+      const atk = Math.min(dur * 0.35, 0.055);
+      const rel = Math.min(0.18, Math.max(0.06, dur * 0.2));
+
+      env.gain.setValueAtTime(0.0001, tStart);
+      env.gain.linearRampToValueAtTime(Math.max(0.002, amp0), tStart + atk);
+      if (dur > atk + 0.03) {
+        env.gain.linearRampToValueAtTime(Math.max(0.002, amp1), tStart + dur);
+      }
+      env.gain.exponentialRampToValueAtTime(0.0001, tStart + dur + rel);
+
+      oscTri.connect(gTri); gTri.connect(lp);
+      oscSaw.connect(gSaw); gSaw.connect(lp);
+      oscSin.connect(gSin); gSin.connect(lp);
+      lp.connect(body);
+      body.connect(tremGain);
+      tremGain.connect(env);
+      env.connect(dest);
+
+      const stopAt = tStart + dur + rel + 0.04;
+      oscTri.start(tStart); oscSaw.start(tStart); oscSin.start(tStart); amLfo.start(tStart);
+      oscTri.stop(stopAt); oscSaw.stop(stopAt); oscSin.stop(stopAt); amLfo.stop(stopAt);
+
+      const oscs = [oscTri, oscSaw, oscSin, amLfo];
+      const handle = { gain: env, oscs };
+      this.activeVoices.add(handle);
+      oscTri.onended = () => {
+        this.activeVoices.delete(handle);
+        try { env.disconnect(); amLfo.disconnect(); } catch (_) {}
       };
     }
 
