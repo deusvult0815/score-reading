@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.3 — Responsive Desktop / iPad / Mobile Music Stand Styles */
+/* 弦樂練琴室 v1.3.1 — Responsive Desktop / iPad / Mobile Music Stand Styles */
 :root {
   color-scheme: light;
   --bg: #F3F0E8;
@@ -1102,7 +1102,7 @@ body.sidebar-collapsed .sidebar {
 }
 
 
-/* Step-by-Step Sustained Intonation Hold Mode (v1.3) */
+/* Step-by-Step Sustained Intonation Hold Mode (v1.3.1) */
 .btn.hold-trigger-btn {
   border-color: #2563EB;
   background: #EFF6FF;

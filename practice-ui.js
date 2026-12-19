@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.3 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.3.1 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -176,7 +176,7 @@
     tapStartMeasure: 0,
     tapBeatCursor: 0,
     tapTimestamps: [],
-    tapRecordedBeats: [] // { mIdx, bpmPct },
+    tapRecordedBeats: [], // { mIdx, bpmPct }
 
     // Step-by-Step Sustained Intonation Hold Mode (逐音長音對準)
     holdMode: false,
@@ -2243,7 +2243,7 @@
 
   function bindEvents() {
     els.btnPlay.addEventListener('click', startPlayback);
-    els.btnStop.addEventListener('click', () => stopPlayback(true));
+    els.btnStop.addEventListener('click', () => { if (state.holdMode) exitHoldMode(); stopPlayback(true); });
     els.btnTestSound.addEventListener('click', () => {
       audio.playTestArpeggio();
       showToast('正在播放柔和弦樂測試音（D 大調）');
@@ -2760,7 +2760,18 @@
 
     // Scrubber
     els.slScrub.addEventListener('input', () => {
-      seekToBeat(parseFloat(els.slScrub.value), false);
+      const b = parseFloat(els.slScrub.value);
+      if (state.holdMode && state.holdEvents.length) {
+        let bestIdx = 0;
+        let bestDiff = Infinity;
+        for (let i = 0; i < state.holdEvents.length; i++) {
+          const d = Math.abs(state.holdEvents[i].seqBeat - b);
+          if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+        }
+        activateHoldStep(bestIdx, false);
+        return;
+      }
+      seekToBeat(b, false);
     });
 
     // Tone Drawer Controls
