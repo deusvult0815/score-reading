@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2.2 — Responsive Desktop / iPad / Mobile Music Stand Styles */
+/* 弦樂練琴室 v1.3 — Responsive Desktop / iPad / Mobile Music Stand Styles */
 :root {
   color-scheme: light;
   --bg: #F3F0E8;
@@ -1099,4 +1099,98 @@ body.sidebar-collapsed .sidebar {
   .sidebar-drawer-head h2 { margin: 0; font-size: 0.94rem; }
 
   .stage-footer { font-size: 0.66rem; }
+}
+
+
+/* Step-by-Step Sustained Intonation Hold Mode (v1.3) */
+.btn.hold-trigger-btn {
+  border-color: #2563EB;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-weight: 700;
+}
+.btn.hold-trigger-btn:hover { background: #DBEAFE; }
+.btn.hold-trigger-btn.active {
+  background: #1D4ED8;
+  border-color: #1D4ED8;
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(29, 78, 216, 0.28);
+}
+
+.hold-banner {
+  background: linear-gradient(180deg, #F0F6FF 0%, #E7F0FE 100%);
+  border-bottom: 2px solid #2563EB;
+  padding: 8px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.hold-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hold-badge {
+  display: inline-flex;
+  align-items: center;
+  background: #1D4ED8;
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.hold-pitch-big {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--ink);
+  background: #FFFFFF;
+  border: 1.5px solid #93C5FD;
+  border-radius: 7px;
+  padding: 2px 10px;
+  min-width: 58px;
+  text-align: center;
+}
+.hold-pitch-big.muted {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+.hold-freq-sub {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: #1E40AF;
+}
+.hold-pos-meta {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.hold-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.btn.hold-next-btn {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+  font-weight: 800;
+  padding: 6px 15px;
+  box-shadow: 0 2px 7px rgba(224, 99, 43, 0.30);
+}
+.btn.hold-next-btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.hold-key-hint {
+  width: 100%;
+  font-size: 0.7rem;
+  color: #3B5578;
+}
+@media (max-width: 767px) {
+  .hold-banner { padding: 7px 10px; gap: 5px; }
+  .hold-pitch-big { font-size: 0.96rem; padding: 1px 8px; }
+  .hold-controls .btn { padding: 5px 8px; font-size: 0.74rem; }
 }

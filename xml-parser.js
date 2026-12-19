@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2.2 — Browser-Native MusicXML / MXL Parser & ABC Generator */
+/* 弦樂練琴室 v1.3 — Browser-Native MusicXML / MXL Parser & ABC Generator */
 (function (global) {
   'use strict';
 

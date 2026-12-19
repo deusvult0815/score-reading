@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2.2 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.3 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -176,7 +176,14 @@
     tapStartMeasure: 0,
     tapBeatCursor: 0,
     tapTimestamps: [],
-    tapRecordedBeats: [] // { mIdx, bpmPct }
+    tapRecordedBeats: [] // { mIdx, bpmPct },
+
+    // Step-by-Step Sustained Intonation Hold Mode (逐音長音對準)
+    holdMode: false,
+    holdEvents: [],
+    holdCursor: 0,
+    holdMuted: false,
+    holdIncludeHarmony: false
   };
 
   // =========================================================================
@@ -287,6 +294,16 @@
     btnTapPad: $('btn-tap-pad'),
     btnTapApply: $('btn-tap-apply'),
     btnTapCancel: $('btn-tap-cancel'),
+    btnNoteHold: $('btn-note-hold'),
+    holdBanner: $('hold-banner'),
+    holdPitchBig: $('hold-pitch-big'),
+    holdFreqSub: $('hold-freq-sub'),
+    holdPosMeta: $('hold-pos-meta'),
+    btnHoldPrev: $('btn-hold-prev'),
+    btnHoldNext: $('btn-hold-next'),
+    btnHoldMute: $('btn-hold-mute'),
+    btnHoldHarmony: $('btn-hold-harmony'),
+    btnHoldExit: $('btn-hold-exit'),
 
     viewTabs: $('view-tabs'),
     btnClearCurve: $('btn-clear-curve'),
@@ -722,6 +739,7 @@
   function startPlayback() {
     if (!state.score) return;
     if (state.tapMode) cancelTapRubato();
+    if (state.holdMode) exitHoldMode();
     audio.init();
     if (state.isPlaying) {
       pausePlayback();
@@ -814,6 +832,10 @@
   }
 
   function seekToMeasureIdx(mIdx, autoPlay) {
+    if (state.holdMode) {
+      jumpHoldToMeasure(mIdx);
+      return;
+    }
     selectMeasure(mIdx);
     let slotIdx = state.activeSeq.findIndex(s => s.measureIdx === mIdx);
     if (slotIdx < 0 && state.loopEnabled) {
@@ -1494,6 +1516,7 @@
   // =========================================================================
   function startTapRubato() {
     if (!state.score) return;
+    if (state.holdMode) exitHoldMode();
     stopPlayback(false);
     audio.init();
     state.tapMode = true;
@@ -1602,6 +1625,240 @@
     els.tapBanner.classList.add('hidden');
     els.btnTapRubato.classList.remove('accent-active');
     els.btnTapRubato.setAttribute('aria-pressed', 'false');
+  }
+
+  // =========================================================================
+  // 7B. Step-by-Step Sustained Intonation Hold Mode (逐音長音對準)
+  // =========================================================================
+  function getHoldTriggerPartIds() {
+    if (!state.score) return new Set();
+    if (state.viewMode !== 'full') {
+      return new Set([state.viewMode]);
+    }
+    const anySolo = state.score.parts.some(p => audio.partSolo[p.id]);
+    const audible = state.score.parts
+      .filter(p => !audio.partMute[p.id] && (!anySolo || audio.partSolo[p.id]))
+      .map(p => p.id);
+    if (audible.length > 0) return new Set(audible);
+    return new Set(state.score.parts.map(p => p.id));
+  }
+
+  function buildHoldEvents() {
+    state.holdEvents = [];
+    if (!state.score || !state.activeSeq.length) return;
+
+    const triggerParts = getHoldTriggerPartIds();
+    const EPS = 0.005;
+
+    state.activeSeq.forEach((slot, slotIdx) => {
+      const mIdx = slot.measureIdx;
+      const mBeats = state.score.measureBeats[mIdx] || 4;
+      const slotStartBeat = state.slotStarts[slotIdx] || 0;
+      const allMNotes = state.score.notesByMeasure[mIdx] || [];
+      const prevMNotes = mIdx > 0 ? (state.score.notesByMeasure[mIdx - 1] || []) : [];
+      const prevMBeats = mIdx > 0 ? (state.score.measureBeats[mIdx - 1] || 4) : 4;
+
+      const trigNotes = allMNotes.filter(n => triggerParts.has(n.p));
+      if (!trigNotes.length) return;
+
+      // Cluster unique onset beat positions within EPS
+      const onsets = [];
+      trigNotes.forEach(n => {
+        if (!onsets.length || Math.abs(n.sb - onsets[onsets.length - 1]) > EPS) {
+          onsets.push(n.sb);
+        }
+      });
+
+      onsets.forEach((sb, idxInM) => {
+        const onsetNotes = trigNotes.filter(n => Math.abs(n.sb - sb) <= EPS);
+
+        // Collect all simultaneously sounding notes across all parts (including notes tied from previous bar)
+        const sustainNotes = [];
+        allMNotes.forEach(n => {
+          if (n.sb <= sb + EPS && (n.sb + n.d) > sb + EPS) {
+            const isTrigger = triggerParts.has(n.p) && Math.abs(n.sb - sb) <= EPS;
+            sustainNotes.push({ ...n, _holdWeight: isTrigger ? 1.0 : 0.68 });
+          }
+        });
+        prevMNotes.forEach(n => {
+          if ((n.sb + n.d) > prevMBeats + sb + EPS) {
+            sustainNotes.push({ ...n, _holdWeight: 0.65 });
+          }
+        });
+
+        state.holdEvents.push({
+          slotIdx,
+          mIdx,
+          sb,
+          mBeats,
+          seqBeat: slotStartBeat + sb,
+          idxInM: idxInM + 1,
+          totalInM: onsets.length,
+          onsetNotes,
+          sustainNotes: sustainNotes.length ? sustainNotes : onsetNotes
+        });
+      });
+    });
+  }
+
+  function updateHoldBannerUI() {
+    if (!state.holdMode || !state.holdEvents.length) return;
+    const ev = state.holdEvents[state.holdCursor];
+    if (!ev) return;
+
+    const sortedMidis = Array.from(new Set(ev.onsetNotes.map(n => n.k))).sort((a, b) => b - a);
+    const names = sortedMidis.map(midiToName);
+    els.holdPitchBig.textContent = names.join(' + ');
+    els.holdPitchBig.classList.toggle('muted', state.holdMuted);
+
+    if (sortedMidis.length === 1) {
+      const hz = 440.0 * Math.pow(2, (sortedMidis[0] - 69) / 12);
+      els.holdFreqSub.textContent = hz.toFixed(1) + ' Hz';
+    } else {
+      els.holdFreqSub.textContent = `${sortedMidis.length} 音雙音／和弦`;
+    }
+
+    els.holdPosMeta.textContent = `m.${ev.mIdx + 1} · 本節第 ${ev.idxInM}/${ev.totalInM} 音（總計 ${state.holdCursor + 1}/${state.holdEvents.length}）`;
+    els.btnHoldMute.textContent = state.holdMuted ? '🔊 發聲 (R)' : '🔇 靜音 (R)';
+    els.btnHoldMute.classList.toggle('accent-active', state.holdMuted);
+
+    const multiPart = state.score && state.score.parts.length > 1;
+    els.btnHoldHarmony.classList.toggle('hidden', !multiPart);
+    els.btnHoldHarmony.textContent = state.holdIncludeHarmony ? '和聲：含持續伴奏' : '和聲：僅此音';
+    els.btnHoldHarmony.classList.toggle('active', state.holdIncludeHarmony);
+  }
+
+  function activateHoldStep(idx, allowScroll) {
+    if (!state.holdMode || !state.holdEvents.length) return;
+    const clamped = Math.max(0, Math.min(state.holdEvents.length - 1, idx));
+    state.holdCursor = clamped;
+    const ev = state.holdEvents[clamped];
+
+    state.currentBeat = ev.seqBeat;
+    selectMeasure(ev.mIdx);
+
+    const notesToPlay = state.holdIncludeHarmony ? ev.sustainNotes : ev.onsetNotes;
+    if (state.holdMuted) {
+      audio.stopSustainedNotes();
+    } else {
+      audio.startSustainedNotes(notesToPlay);
+      notesToPlay.forEach(n => flashPartDot(n.p, 0));
+    }
+
+    // Position highlight, playhead line, and orange ball precisely on this note's beat!
+    const tempoEv = evaluateTempoAtBeat(ev.seqBeat);
+    renderPlayheadVisuals({
+      beat: ev.seqBeat,
+      bpm: tempoEv.bpm,
+      isCountIn: false,
+      countInNum: 0,
+      isBreath: true // keeps orange ball calmly resting right on top of the held note
+    }, allowScroll);
+
+    els.pillPass.textContent = state.holdMuted ? '🎯 長音靜音' : '🎯 長音延續中';
+    updateHoldBannerUI();
+  }
+
+  function startHoldMode(preferredMIdx) {
+    if (!state.score) return;
+    if (state.tapMode) cancelTapRubato();
+    stopPlayback(false);
+    audio.init();
+
+    buildHoldEvents();
+    if (!state.holdEvents.length) {
+      showToast('目前範圍內沒有可發聲的音符');
+      return;
+    }
+
+    state.holdMode = true;
+    state.holdMuted = false;
+    els.holdBanner.classList.remove('hidden');
+    els.btnNoteHold.classList.add('active');
+    els.btnNoteHold.setAttribute('aria-pressed', 'true');
+    syncStickyOffset();
+
+    const targetM = typeof preferredMIdx === 'number' ? preferredMIdx : state.selectedMeasure;
+    let startIdx = state.holdEvents.findIndex(e => e.mIdx >= targetM);
+    if (startIdx < 0) startIdx = 0;
+
+    activateHoldStep(startIdx, true);
+    showToast('已開啟逐音長音對準：按空白鍵或 → 推進下一個音');
+  }
+
+  function exitHoldMode() {
+    if (!state.holdMode) return;
+    state.holdMode = false;
+    state.holdMuted = false;
+    audio.stopSustainedNotes();
+    els.holdBanner.classList.add('hidden');
+    els.btnNoteHold.classList.remove('active');
+    els.btnNoteHold.setAttribute('aria-pressed', 'false');
+    syncStickyOffset();
+    if (state.score) {
+      const ev = evaluateTempoAtBeat(state.currentBeat);
+      renderPlayheadVisuals({ beat: state.currentBeat, bpm: ev.bpm, isCountIn: false, countInNum: 0, isBreath: false }, false);
+    }
+  }
+
+  function stepHold(delta) {
+    if (!state.holdMode || !state.holdEvents.length) return;
+    let next = state.holdCursor + delta;
+    if (next >= state.holdEvents.length) {
+      if (state.loopEnabled) {
+        next = 0;
+        showToast(`已回到循環起點 m.${state.loopStart}`);
+      } else {
+        showToast('已到達本曲最後一個音');
+        return;
+      }
+    } else if (next < 0) {
+      if (state.loopEnabled) {
+        next = state.holdEvents.length - 1;
+      } else {
+        showToast('已在第一個音');
+        return;
+      }
+    }
+    state.holdMuted = false;
+    activateHoldStep(next, state.autoScroll);
+  }
+
+  function toggleHoldMute() {
+    if (!state.holdMode) return;
+    state.holdMuted = !state.holdMuted;
+    activateHoldStep(state.holdCursor, false);
+  }
+
+  function jumpHoldToMeasure(mIdx) {
+    if (!state.holdMode || !state.score) return;
+    let idx = state.holdEvents.findIndex(e => e.mIdx === mIdx);
+    if (idx < 0 && state.loopEnabled) {
+      // Clicked outside A-B loop while in Hold Mode: disable loop & rebuild events
+      state.loopEnabled = false;
+      syncControlsFromState();
+      rebuildActiveSequence();
+      renderHitboxes();
+      buildHoldEvents();
+      idx = state.holdEvents.findIndex(e => e.mIdx === mIdx);
+    }
+    if (idx < 0) idx = state.holdEvents.findIndex(e => e.mIdx >= mIdx);
+    if (idx < 0) idx = 0;
+    state.holdMuted = false;
+    activateHoldStep(idx, false);
+  }
+
+  function refreshHoldIfActive() {
+    if (!state.holdMode) return;
+    const prevM = state.holdEvents[state.holdCursor] ? state.holdEvents[state.holdCursor].mIdx : state.selectedMeasure;
+    buildHoldEvents();
+    if (!state.holdEvents.length) {
+      exitHoldMode();
+      return;
+    }
+    let idx = state.holdEvents.findIndex(e => e.mIdx >= prevM);
+    if (idx < 0) idx = 0;
+    activateHoldStep(idx, false);
   }
 
   // =========================================================================
@@ -1776,6 +2033,7 @@
         state.lastScrolledSys = -1;
         buildViewTabs();
         renderScore();
+        refreshHoldIfActive();
       });
       els.viewTabs.appendChild(btn);
     });
@@ -1849,6 +2107,7 @@
   // =========================================================================
   async function loadScoreFromXml(xmlText, fileName, saveToLib) {
     try {
+      if (state.holdMode) exitHoldMode();
       stopPlayback(true);
       const parsed = NS.XmlParser.parseMusicXml(xmlText, fileName);
       state.score = parsed;
@@ -2126,6 +2385,7 @@
       syncControlsFromState();
       renderHitboxes();
       savePracticeSettings();
+      refreshHoldIfActive();
       if (wasPlaying) startPlayback();
     });
 
@@ -2190,6 +2450,22 @@
     els.btnTapPad.addEventListener('click', handleConductorTap);
     els.btnTapApply.addEventListener('click', applyTapRubato);
     els.btnTapCancel.addEventListener('click', cancelTapRubato);
+
+    // Step-by-Step Sustained Intonation Hold Controls
+    els.btnNoteHold.addEventListener('click', () => {
+      els.btnNoteHold.blur();
+      if (state.holdMode) exitHoldMode();
+      else startHoldMode();
+    });
+    els.btnHoldNext.addEventListener('click', () => { els.btnHoldNext.blur(); stepHold(1); });
+    els.btnHoldPrev.addEventListener('click', () => { els.btnHoldPrev.blur(); stepHold(-1); });
+    els.btnHoldMute.addEventListener('click', () => { els.btnHoldMute.blur(); toggleHoldMute(); });
+    els.btnHoldHarmony.addEventListener('click', () => {
+      els.btnHoldHarmony.blur();
+      state.holdIncludeHarmony = !state.holdIncludeHarmony;
+      activateHoldStep(state.holdCursor, false);
+    });
+    els.btnHoldExit.addEventListener('click', exitHoldMode);
 
     function toggleDrone() {
       const next = !audio.droneActive;
@@ -2523,6 +2799,29 @@
     // Keyboard Shortcuts
     global.addEventListener('keydown', e => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      if (state.holdMode) {
+        if (e.code === 'Space' || e.code === 'ArrowRight' || e.code === 'Enter') {
+          e.preventDefault();
+          stepHold(1);
+          return;
+        }
+        if (e.code === 'ArrowLeft' || e.code === 'Backspace') {
+          e.preventDefault();
+          stepHold(-1);
+          return;
+        }
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          toggleHoldMute();
+          return;
+        }
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          exitHoldMode();
+          closeDrawers();
+          return;
+        }
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         if (state.tapMode) handleConductorTap();

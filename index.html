@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="light" />
-  <title>弦樂練琴室 v1.2.2 — 通用互動總譜練習器</title>
-  <link rel="stylesheet" href="./style.css?v=1.2.2" />
+  <title>弦樂練琴室 v1.3 — 通用互動總譜練習器</title>
+  <link rel="stylesheet" href="./style.css?v=1.3" />
 </head>
 <body>
   <!-- Subtle Full-Page Drag-and-Drop Overlay (shows only while dragging a file over window) -->
@@ -23,7 +23,7 @@
     <header class="topbar" id="topbar">
       <div class="brand-area">
         <div class="brand-row">
-          <span class="version-badge" id="app-version" title="弦樂練琴室 跨裝置譜架架構">v1.2.2</span>
+          <span class="version-badge" id="app-version" title="弦樂練琴室 跨裝置譜架架構">v1.3</span>
           <h1 class="app-name">弦樂練琴室</h1>
           <span class="divider-dot">·</span>
           <span class="piece-title" id="piece-title">載入中…</span>
@@ -139,6 +139,7 @@
         </div>
 
         <div class="score-sticky-right">
+          <button id="btn-note-hold" class="btn xs hold-trigger-btn" type="button" aria-pressed="false" title="逐音長音對準：把曲子中的每個音變成長音，按鍵盤空白鍵／→ 才推進到下一個音">🎯 逐音長音</button>
           <button id="btn-clear-curve" class="btn xs hide-xs" type="button" title="將全曲速度曲線與氣口全部歸零">清空曲線</button>
           <button id="btn-test-sound" class="btn xs accent-outline" type="button">🔊 <span class="hide-xs">試音</span></button>
         </div>
@@ -158,6 +159,26 @@
           <div id="rehearsal-bar" class="rehearsal-bar"></div>
           <span id="txt-route" class="route-pill hide-sm">路線檢核中…</span>
         </div>
+      </div>
+    </section>
+
+    <!-- Row 4 (Contextual Sticky): Step-by-Step Sustained Intonation Hold Banner -->
+    <section id="hold-banner" class="hold-banner hidden" aria-live="polite">
+      <div class="hold-info">
+        <span class="hold-badge">🎯 逐音長音對準</span>
+        <span id="hold-pitch-big" class="hold-pitch-big mono">--</span>
+        <span id="hold-freq-sub" class="hold-freq-sub mono"></span>
+        <span id="hold-pos-meta" class="hold-pos-meta">m.1 · 第 1/1 音</span>
+      </div>
+      <div class="hold-controls">
+        <button id="btn-hold-prev" class="btn sm" type="button" title="退回上一個音 (←)">◀ 上一音</button>
+        <button id="btn-hold-next" class="btn sm hold-next-btn" type="button" title="推進至下一個音 (空白鍵 / →)">下一音 ▶</button>
+        <button id="btn-hold-mute" class="btn sm" type="button" title="暫時靜音／重新發聲 (R)">🔇 靜音</button>
+        <button id="btn-hold-harmony" class="btn sm" type="button" title="切換只聽當前音，或連同其他聲部持續和聲一起發聲">和聲：僅此音</button>
+        <button id="btn-hold-exit" class="btn sm danger" type="button" title="結束逐音長音模式 (Esc)">✕ 結束</button>
+      </div>
+      <div class="hold-key-hint hide-xs">
+        鍵盤：<b>空白鍵 / →</b> 下一音 · <b>←</b> 上一音 · <b>R</b> 靜音／重播 · 點擊任一小節直接跳轉 · <b>Esc</b> 結束
       </div>
     </section>
   </div>
@@ -475,9 +496,9 @@
   </script>
 
   <!-- Modular Core Scripts (Works on both file:// and GitHub Pages https://) -->
-  <script src="./xml-parser.js?v=1.2.2"></script>
-  <script src="./audio-engine.js?v=1.2.2"></script>
-  <script src="./practice-ui.js?v=1.2.2"></script>
+  <script src="./xml-parser.js?v=1.3"></script>
+  <script src="./audio-engine.js?v=1.3"></script>
+  <script src="./practice-ui.js?v=1.3"></script>
   <script>
     if (!window.ScoreStudio || !window.ScoreStudio.XmlParser || !window.ScoreStudio.StringAudioEngine) {
       var t = document.getElementById('piece-title');

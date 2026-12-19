@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2.2 — Pure Native Web Audio String Synthesizer, Drone & 25ms Lookahead Engine */
+/* 弦樂練琴室 v1.3 — Pure Native Web Audio String Synthesizer, Drone & 25ms Lookahead Engine */
 (function (global) {
   'use strict';
 
@@ -18,6 +18,7 @@
       this.compressor = null;
       this.partNodes = new Map();
       this.activeVoices = new Set();
+      this.holdVoices = [];
 
       // Drone state
       this.droneActive = false;
@@ -155,6 +156,7 @@
     }
 
     stopAllVoices() {
+      this.stopSustainedNotes();
       if (!this.ctx) return;
       const now = this.ctx.currentTime;
       this.activeVoices.forEach(v => {
@@ -240,6 +242,104 @@
 
       oRoot1.start(now); oRoot2.start(now); oFifth.start(now);
       this.droneNodes = { gain: master, oscs: [oRoot1, oRoot2, oFifth] };
+    }
+
+
+    // -----------------------------------------------------------------------
+    // Step-by-Step Sustained Intonation Hold (Pure Straight Long-Tone Synth)
+    // -----------------------------------------------------------------------
+    stopSustainedNotes() {
+      if (!this.ctx || !this.holdVoices.length) {
+        this.holdVoices = [];
+        return;
+      }
+      const now = this.ctx.currentTime;
+      const prev = this.holdVoices;
+      this.holdVoices = [];
+      prev.forEach(h => {
+        try {
+          h.gain.gain.cancelScheduledValues(now);
+          h.gain.gain.setTargetAtTime(0.0001, now, 0.028);
+          h.oscs.forEach(o => { try { o.stop(now + 0.14); } catch (_) {} });
+        } catch (_) {}
+      });
+    }
+
+    startSustainedNotes(notesList) {
+      this.init();
+      this.stopSustainedNotes();
+      if (!Array.isArray(notesList) || !notesList.length) return;
+
+      // Deduplicate identical (part, midi) pairs
+      const seen = new Set();
+      const unique = [];
+      notesList.forEach(n => {
+        const key = n.p + ':' + n.k;
+        if (!seen.has(key)) {
+          seen.add(key);
+          unique.push(n);
+        }
+      });
+
+      const ctx = this.ctx;
+      const now = ctx.currentTime + 0.006;
+      const polyScale = 1.0 / Math.sqrt(Math.max(1, unique.length));
+      const baseGainMap = { violin1: 0.25, violin2: 0.22, viola: 0.22, cello: 0.25, bass: 0.27, piano: 0.22 };
+
+      unique.forEach(note => {
+        const bus = this.partNodes.get(note.p);
+        const dest = bus ? bus.gainNode : this.dryGain;
+        const profile = (bus && bus.profile) ? bus.profile : 'violin1';
+        const freq = midiToFreq(note.k);
+
+        // Pure straight tone (zero vibrato, 0-cent fundamentals) for crystal-clear intonation checking
+        const oTri = ctx.createOscillator();
+        const oSin = ctx.createOscillator();
+        const oSaw = ctx.createOscillator();
+        oTri.type = 'triangle';
+        oSin.type = 'sine';
+        oSaw.type = 'sawtooth';
+
+        oTri.frequency.setValueAtTime(freq, now);
+        oSin.frequency.setValueAtTime(freq, now);
+        oSaw.frequency.setValueAtTime(freq, now);
+        oSaw.detune.setValueAtTime(1.2, now); // tiny bow warmth without shifting pitch center
+
+        const gTri = ctx.createGain(); gTri.gain.value = 0.56;
+        const gSin = ctx.createGain(); gSin.gain.value = 0.34;
+        const gSaw = ctx.createGain(); gSaw.gain.value = profile === 'bass' ? 0.14 : 0.16;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        const warmMult = 0.50 + this.warmth * 0.95;
+        const baseCut = profile === 'bass' ? 420 : (profile === 'cello' ? 880 : (profile === 'viola' ? 1380 : 1950));
+        const cut = Math.min(3800, Math.max(240, Math.max(freq * 2.6, baseCut * warmMult)));
+        lp.frequency.setValueAtTime(cut, now);
+        lp.Q.value = 0.7;
+
+        const body = ctx.createBiquadFilter();
+        body.type = 'peaking';
+        body.frequency.value = profile === 'bass' ? 130 : (profile === 'cello' ? 230 : (profile === 'viola' ? 360 : 520));
+        body.Q.value = 1.0;
+        body.gain.value = 2.2;
+
+        const pGain = baseGainMap[profile] || 0.22;
+        const targetAmp = Math.max(0.06, Math.min(0.42, pGain * polyScale * (note._holdWeight || 1.0)));
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(targetAmp, now + 0.055);
+
+        oTri.connect(gTri); gTri.connect(lp);
+        oSin.connect(gSin); gSin.connect(lp);
+        oSaw.connect(gSaw); gSaw.connect(lp);
+        lp.connect(body);
+        body.connect(env);
+        env.connect(dest);
+
+        oTri.start(now); oSin.start(now); oSaw.start(now);
+        this.holdVoices.push({ gain: env, oscs: [oTri, oSin, oSaw] });
+      });
     }
 
     // -----------------------------------------------------------------------
