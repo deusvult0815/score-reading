@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2 — Responsive Desktop / iPad / Mobile Music Stand Styles */
+/* 弦樂練琴室 v1.2.1 — Responsive Desktop / iPad / Mobile Music Stand Styles */
 :root {
   color-scheme: light;
   --bg: #F3F0E8;
@@ -802,17 +802,29 @@ body.sidebar-collapsed .sidebar {
 .measure-hitbox.selected-m { outline: 1.5px dashed var(--ink); outline-offset: -1px; }
 .measure-hitbox .m-tag {
   position: absolute;
-  bottom: 2px;
-  right: 4px;
+  top: -1px;
+  left: 3px;
   font-size: 10px;
   font-weight: 700;
-  color: rgba(8, 32, 56, 0.45);
-  background: rgba(253, 252, 249, 0.85);
-  padding: 0 4px;
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+  color: rgba(8, 32, 56, 0.58);
+  background: rgba(253, 252, 249, 0.88);
+  padding: 0 3px;
   border-radius: 3px;
-  opacity: 0;
+  line-height: 1.15;
+  pointer-events: none;
+  opacity: 0.92;
 }
-.measure-hitbox:hover .m-tag { opacity: 1; }
+.measure-hitbox.sys-first .m-tag {
+  color: var(--ink);
+  font-weight: 800;
+  opacity: 1;
+}
+.measure-hitbox:hover .m-tag {
+  color: var(--accent);
+  opacity: 1;
+}
 
 /* On-Score Draggable Tempo Curve Layer */
 #tempo-track-layer { position: absolute; inset: 0; pointer-events: none; z-index: 22; }

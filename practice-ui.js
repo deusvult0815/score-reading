@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.2.1 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -900,7 +900,7 @@
     els.fallbackBanner.classList.add('hidden');
     canvas.innerHTML = '';
 
-    let renderFailed = false;
+    let failedCount = 0;
     built.systems.forEach((sys, sIdx) => {
       const block = document.createElement('div');
       block.className = 'abc-system-block';
@@ -918,7 +918,7 @@
           responsive: 'resize',
           staffwidth: stageWidth,
           add_classes: true,
-          paddingtop: sIdx === 0 ? 12 : 34,
+          paddingtop: sIdx === 0 ? 14 : 36,
           paddingbottom: 10,
           paddingleft: 6,
           paddingright: 6,
@@ -926,13 +926,15 @@
         });
       } catch (e) {
         console.error('ABCJS system render error at sys ' + sIdx + ':', e);
-        renderFailed = true;
+        failedCount++;
+        // Render only this single failed system as a fallback SVG instead of wiping the whole score!
+        block.innerHTML = buildFallbackSystemSvg(sys, stageWidth);
       }
     });
 
-    if (renderFailed) {
-      renderFallbackSvg(stageWidth);
-      return;
+    if (failedCount > 0) {
+      els.fallbackBanner.textContent = `有 ${failedCount} 行五線譜遇特殊記號改以簡化模式顯示，其餘樂段與發聲皆正常運作。`;
+      els.fallbackBanner.classList.remove('hidden');
     }
 
     requestAnimationFrame(() => {
@@ -942,12 +944,41 @@
     });
   }
 
+  function buildFallbackSystemSvg(sys, stageWidth) {
+    const totalW = Math.max(280, stageWidth || 680);
+    const sysH = 104;
+    const padLeft = 10;
+    const barW = Math.max(60, (totalW - padLeft * 2) / Math.max(1, sys.count));
+    let svg = `<svg viewBox="0 0 ${totalW} ${sysH}" width="${totalW}" height="${sysH}" xmlns="http://www.w3.org/2000/svg">`;
+    for (let ln = 0; ln < 5; ln++) {
+      const yy = 42 + ln * 9;
+      svg += `<line x1="${padLeft}" y1="${yy}" x2="${padLeft + sys.count * barW}" y2="${yy}" stroke="#CBC4B5" stroke-width="1"/>`;
+    }
+    for (let b = 0; b < sys.count; b++) {
+      const mIdx = sys.startM + b;
+      const x0 = padLeft + b * barW;
+      const mBeats = state.score.measureBeats[mIdx] || 4;
+      svg += `<g class="abcjs-l0 abcjs-m${b}">`;
+      svg += `<rect x="${x0}" y="34" width="${barW}" height="56" fill="transparent" stroke="#DDD7CB" stroke-width="1"/>`;
+      const notes = (state.score.notesByMeasure[mIdx] || []).filter(n => state.viewMode === 'full' || n.p === state.viewMode);
+      notes.forEach(n => {
+        const pInfo = state.score.parts.find(p => p.id === n.p);
+        const cx = x0 + 10 + (n.sb / mBeats) * Math.max(12, barW - 20);
+        const norm = Math.max(0, Math.min(1, (n.k - 36) / 48));
+        const cy = 82 - norm * 40;
+        svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.2" fill="${pInfo ? pInfo.color : '#082038'}" opacity="0.88"/>`;
+      });
+      svg += `</g>`;
+    }
+    svg += `</svg>`;
+    return svg;
+  }
+
   function renderFallbackSvg(stageWidth) {
+    els.fallbackBanner.textContent = '偵測到離線環境或外部五線譜引擎未載入，已自動切換至內建互動小節總譜模式（發聲引擎、小橘球、譜面調速與 A–B 循環仍完整運作）。';
     els.fallbackBanner.classList.remove('hidden');
     const canvas = els.scoreCanvas;
     canvas.innerHTML = '';
-    const totalW = Math.max(280, stageWidth || 680);
-    const sysH = 104;
 
     state.score.systemLayout.forEach((sys, sIdx) => {
       const block = document.createElement('div');
@@ -955,33 +986,7 @@
       block.dataset.sysIdx = String(sIdx);
       block.dataset.startM = String(sys.startM);
       block.dataset.count = String(sys.count);
-
-      const padLeft = 10;
-      const barW = Math.max(60, (totalW - padLeft * 2) / Math.max(1, sys.count));
-      let svg = `<svg viewBox="0 0 ${totalW} ${sysH}" width="${totalW}" height="${sysH}" xmlns="http://www.w3.org/2000/svg">`;
-      for (let ln = 0; ln < 5; ln++) {
-        const yy = 42 + ln * 9;
-        svg += `<line x1="${padLeft}" y1="${yy}" x2="${padLeft + sys.count * barW}" y2="${yy}" stroke="#CBC4B5" stroke-width="1"/>`;
-      }
-      for (let b = 0; b < sys.count; b++) {
-        const mIdx = sys.startM + b;
-        const x0 = padLeft + b * barW;
-        const mBeats = state.score.measureBeats[mIdx] || 4;
-        svg += `<g class="abcjs-l0 abcjs-m${b}">`;
-        svg += `<rect x="${x0}" y="34" width="${barW}" height="56" fill="transparent" stroke="#DDD7CB" stroke-width="1"/>`;
-        svg += `<text x="${x0 + 5}" y="29" font-size="11" font-weight="700" fill="#52606D">m.${mIdx + 1}</text>`;
-        const notes = (state.score.notesByMeasure[mIdx] || []).filter(n => state.viewMode === 'full' || n.p === state.viewMode);
-        notes.forEach(n => {
-          const pInfo = state.score.parts.find(p => p.id === n.p);
-          const cx = x0 + 10 + (n.sb / mBeats) * Math.max(12, barW - 20);
-          const norm = Math.max(0, Math.min(1, (n.k - 36) / 48));
-          const cy = 82 - norm * 40;
-          svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.2" fill="${pInfo ? pInfo.color : '#082038'}" opacity="0.88"/>`;
-        });
-        svg += `</g>`;
-      }
-      svg += `</svg>`;
-      block.innerHTML = svg;
+      block.innerHTML = buildFallbackSystemSvg(sys, stageWidth);
       canvas.appendChild(block);
     });
 
@@ -1053,6 +1058,7 @@
         state.measureRects.set(mIdx, {
           mIdx,
           sysIdx: isNaN(sysIdx) ? fallbackSysIdx : sysIdx,
+          isSysFirst: k === 0,
           x: Math.max(0, g.x1 - 3),
           y: Math.max(0, sysY1 - 4),
           w: Math.max(22, (g.x2 - g.x1) + 6),
@@ -1075,6 +1081,7 @@
         box.classList.add('loop-in');
       }
       if (mIdx === state.selectedMeasure) box.classList.add('selected-m');
+      if (r.isSysFirst) box.classList.add('sys-first');
       box.style.left = r.x + 'px';
       box.style.top = r.y + 'px';
       box.style.width = r.w + 'px';
@@ -1083,7 +1090,7 @@
       box.title = `點擊選取第 ${mIdx + 1} 小節（播放中會即時跳轉；Shift+點擊設為循環終點）`;
       const tag = document.createElement('span');
       tag.className = 'm-tag';
-      tag.textContent = 'm.' + (mIdx + 1);
+      tag.textContent = String(mIdx + 1);
       box.appendChild(tag);
       box.addEventListener('click', e => {
         if (e.shiftKey) {

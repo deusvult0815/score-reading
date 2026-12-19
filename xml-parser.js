@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2 — Browser-Native MusicXML / MXL Parser & ABC Generator */
+/* 弦樂練琴室 v1.2.1 — Browser-Native MusicXML / MXL Parser & ABC Generator */
 (function (global) {
   'use strict';
 
@@ -698,8 +698,7 @@
       fullLines.push('%%topspace ' + (isFirst ? '14' : '6'));
       if (isFirst) fullLines.push('%%musicspace 36');
       fullLines.push('%%sysstaffsep ' + (compactNames ? '36' : '42'));
-      fullLines.push('%%barnumbers 1');
-      if (!isFirst) fullLines.push('%%setbarnb ' + (sys.startM + 1));
+      // Measure numbers are rendered cleanly by the overlay to avoid abcjs header directive crash
       fullLines.push('%%staves [' + parts.map((_, idx) => idx + 1).join(' ') + ']');
 
       parts.forEach((p, idx) => {
@@ -724,8 +723,7 @@
         pLines.push('K:' + sysKey + ' clef=' + p.clef);
         pLines.push('%%topspace ' + (isFirst ? '14' : '6'));
         if (isFirst) pLines.push('%%musicspace 36');
-        pLines.push('%%barnumbers 1');
-        if (!isFirst) pLines.push('%%setbarnb ' + (sys.startM + 1));
+        // Measure numbers are rendered cleanly by the overlay to avoid abcjs header directive crash
         pLines.push(formatSystemRange(abcMeasuresByPart[p.id], sys.startM, sys.count));
         partAbcs[p.id] = pLines.join('\n');
       });
