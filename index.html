@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="light" />
-  <title>弦樂練琴室 v1.2.1 — 通用互動總譜練習器</title>
-  <link rel="stylesheet" href="./style.css?v=1.2.1" />
+  <title>弦樂練琴室 v1.2.2 — 通用互動總譜練習器</title>
+  <link rel="stylesheet" href="./style.css?v=1.2.2" />
 </head>
 <body>
   <!-- Subtle Full-Page Drag-and-Drop Overlay (shows only while dragging a file over window) -->
@@ -23,7 +23,7 @@
     <header class="topbar" id="topbar">
       <div class="brand-area">
         <div class="brand-row">
-          <span class="version-badge" id="app-version" title="弦樂練琴室 跨裝置譜架架構">v1.2.1</span>
+          <span class="version-badge" id="app-version" title="弦樂練琴室 跨裝置譜架架構">v1.2.2</span>
           <h1 class="app-name">弦樂練琴室</h1>
           <span class="divider-dot">·</span>
           <span class="piece-title" id="piece-title">載入中…</span>
@@ -75,12 +75,13 @@
       <!-- Tempo Block -->
       <div class="strip-group">
         <span class="strip-label">速度</span>
-        <input id="sl-base-bpm" type="range" min="32" max="180" step="1" value="72" class="slider compact" aria-label="基準速度" />
+        <input id="sl-base-bpm" type="range" min="10" max="180" step="1" value="72" class="slider compact" aria-label="基準速度" />
         <span id="val-base-bpm" class="val-chip mono">72 BPM</span>
         <div class="btn-seg" id="tempo-presets">
-          <button type="button" class="seg-btn" data-pct="65">65%</button>
+          <button type="button" class="seg-btn" data-pct="25" title="四分之一速（極慢練 32 分音符音準）">25%</button>
+          <button type="button" class="seg-btn" data-pct="40">40%</button>
+          <button type="button" class="seg-btn" data-pct="60">60%</button>
           <button type="button" class="seg-btn" data-pct="80">80%</button>
-          <button type="button" class="seg-btn" data-pct="90">90%</button>
           <button type="button" class="seg-btn active" data-pct="100">100%</button>
         </div>
       </div>
@@ -103,7 +104,7 @@
         </select>
         <button id="btn-ramp-toggle" class="btn sm" type="button" aria-pressed="false" title="每循環自動加快速度">📈 漸進加速：關</button>
         <div id="ramp-config" class="ramp-inline hidden">
-          <input id="inp-ramp-start" type="number" min="40" max="120" value="65" class="num-input sm" title="起始百分比" />%→
+          <input id="inp-ramp-start" type="number" min="20" max="120" value="50" class="num-input sm" title="起始百分比" />%→
           <input id="inp-ramp-target" type="number" min="50" max="140" value="100" class="num-input sm" title="目標百分比" />%
           <span>每</span><input id="inp-ramp-every" type="number" min="1" max="8" value="2" class="num-input xs" title="每幾輪加速一次" /><span>輪</span>
           <span>+</span><input id="inp-ramp-step" type="number" min="1" max="15" value="5" class="num-input xs" title="每次加速百分比" />%
@@ -198,7 +199,7 @@
               <span>本小節速度 <span class="lbl-note">（此節快慢）</span></span>
               <b id="val-insp-tempo" class="mono">100%</b>
             </label>
-            <input id="sl-insp-tempo" type="range" min="55" max="145" step="1" value="100" class="slider" />
+            <input id="sl-insp-tempo" type="range" min="25" max="150" step="1" value="100" class="slider" />
           </div>
           <div class="insp-row">
             <label for="sl-insp-breath">
@@ -248,9 +249,9 @@
           <div class="insp-row">
             <label for="sl-batch-t0">
               <span id="lbl-batch-t0">區間速度 <span class="lbl-note">（套用至區間）</span></span>
-              <b id="val-batch-t0" class="mono">90%</b>
+              <b id="val-batch-t0" class="mono">50%</b>
             </label>
-            <input id="sl-batch-t0" type="range" min="55" max="145" step="1" value="90" class="slider" />
+            <input id="sl-batch-t0" type="range" min="25" max="150" step="1" value="50" class="slider" />
           </div>
 
           <div id="batch-t1-wrap" class="insp-row hidden">
@@ -258,7 +259,7 @@
               <span>終點速度 <span class="lbl-note">（平滑過渡至此）</span></span>
               <b id="val-batch-t1" class="mono">75%</b>
             </label>
-            <input id="sl-batch-t1" type="range" min="55" max="145" step="1" value="75" class="slider" />
+            <input id="sl-batch-t1" type="range" min="25" max="150" step="1" value="75" class="slider" />
           </div>
 
           <label class="batch-check">
@@ -474,9 +475,9 @@
   </script>
 
   <!-- Modular Core Scripts (Works on both file:// and GitHub Pages https://) -->
-  <script src="./xml-parser.js?v=1.2.1"></script>
-  <script src="./audio-engine.js?v=1.2.1"></script>
-  <script src="./practice-ui.js?v=1.2.1"></script>
+  <script src="./xml-parser.js?v=1.2.2"></script>
+  <script src="./audio-engine.js?v=1.2.2"></script>
+  <script src="./practice-ui.js?v=1.2.2"></script>
   <script>
     if (!window.ScoreStudio || !window.ScoreStudio.XmlParser || !window.ScoreStudio.StringAudioEngine) {
       var t = document.getElementById('piece-title');

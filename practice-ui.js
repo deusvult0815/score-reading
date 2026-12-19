@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2.1 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
+/* 弦樂練琴室 v1.2.2 — Practice UI, IndexedDB Library, On-Score Tempo Curve, Ramp Loop & Tap-to-Conduct */
 (function (global) {
   'use strict';
 
@@ -418,18 +418,14 @@
     const info = findSlotForBeat(seqBeat);
     const mIdx = info.mIdx;
     const frac = Math.max(0, Math.min(1, info.beatInM / info.mBeats));
-    const t0 = state.measureTempo[mIdx] !== undefined ? state.measureTempo[mIdx] : 100;
-    const nextIdx = Math.min(state.score.meta.numMeasures - 1, mIdx + 1);
-    const t1 = state.measureTempo[nextIdx] !== undefined ? state.measureTempo[nextIdx] : t0;
-    // Smooth S-curve transition across the measure toward next measure's node
-    const sCurve = frac * frac * (3 - 2 * frac);
-    let localPct = t0 + (t1 - t0) * sCurve;
+    // Hold exact measure tempo across the entire bar so fast 32nd-note passages at bar end never speed up early
+    let localPct = state.measureTempo[mIdx] !== undefined ? state.measureTempo[mIdx] : 100;
 
     if (state.score.measureFermatas[mIdx] && frac > 0.45) {
       localPct *= 0.68;
     }
 
-    const bpm = Math.max(22, Math.min(220, state.baseBpm * (getEffectiveGlobalPct() / 100) * (localPct / 100)));
+    const bpm = Math.max(5, Math.min(240, state.baseBpm * (getEffectiveGlobalPct() / 100) * (localPct / 100)));
     const volMult = (state.measureVol[mIdx] !== undefined ? state.measureVol[mIdx] : 100) / 100;
     return { ...info, bpm, localPct, volMult };
   }
@@ -509,11 +505,11 @@
   function applyPracticeConfigObject(cfg, notify) {
     if (!cfg || !state.score) return;
     const n = state.score.meta.numMeasures;
-    if (typeof cfg.baseBpm === 'number') state.baseBpm = Math.max(32, Math.min(180, cfg.baseBpm));
+    if (typeof cfg.baseBpm === 'number') state.baseBpm = Math.max(10, Math.min(180, cfg.baseBpm));
     if (typeof cfg.tempoPct === 'number') state.tempoPct = cfg.tempoPct;
     if (Array.isArray(cfg.measureTempo)) {
       for (let i = 0; i < Math.min(n, cfg.measureTempo.length); i++) {
-        state.measureTempo[i] = Math.max(55, Math.min(145, Number(cfg.measureTempo[i]) || 100));
+        state.measureTempo[i] = Math.max(25, Math.min(150, Number(cfg.measureTempo[i]) || 100));
       }
     }
     if (Array.isArray(cfg.measureBreath)) {
@@ -634,7 +630,9 @@
       const bStart = state.horizonBeat;
       const ev = evaluateTempoAtBeat(bStart);
       const slotEndBeat = state.slotStarts[ev.slotIdx] + ev.mBeats;
-      const bNext = Math.min(slotEndBeat, bStart + STEP_SUBDIV);
+      // Keep each scheduling chunk <= ~0.10s real time so ultra-slow practice (5-20 BPM) stays responsive & silky smooth
+      const adaptiveStep = Math.max(0.015625, Math.min(STEP_SUBDIV, (ev.bpm / 60.0) * 0.10));
+      const bNext = Math.min(slotEndBeat, bStart + adaptiveStep);
       const db = bNext - bStart;
       const stepSec = db * (60.0 / ev.bpm);
       const t0 = state.horizonAudioTime;
@@ -708,7 +706,7 @@
     if (a.isCountIn || a.isBreath) {
       return { beat: a.beat, bpm: a.bpm, isCountIn: a.isCountIn, countInNum: a.countInNum, isBreath: a.isBreath };
     }
-    const dt = Math.max(0, Math.min(0.25, now - a.audioTime));
+    const dt = Math.max(0, Math.min(1.0, now - a.audioTime));
     const interpBeat = Math.min(state.totalSeqBeats - 1e-4, a.beat + dt * (a.bpm / 60.0));
     return { beat: interpBeat, bpm: a.bpm, isCountIn: false, countInNum: 0, isBreath: false };
   }
@@ -827,6 +825,10 @@
     }
     if (slotIdx < 0) slotIdx = 0;
     seekToBeat(state.slotStarts[slotIdx], autoPlay);
+  }
+
+  function formatBpmText(bpm) {
+    return (bpm < 30 ? bpm.toFixed(1) : String(Math.round(bpm))) + ' BPM';
   }
 
   function updateTransportUI() {
@@ -958,7 +960,7 @@
       const mIdx = sys.startM + b;
       const x0 = padLeft + b * barW;
       const mBeats = state.score.measureBeats[mIdx] || 4;
-      svg += `<g class="abcjs-l0 abcjs-m${b}">`;
+      svg += `<g class="abcjs-fallback-bar abcjs-l0 abcjs-m${b}">`;
       svg += `<rect x="${x0}" y="34" width="${barW}" height="56" fill="transparent" stroke="#DDD7CB" stroke-width="1"/>`;
       const notes = (state.score.notesByMeasure[mIdx] || []).filter(n => state.viewMode === 'full' || n.p === state.viewMode);
       notes.forEach(n => {
@@ -1005,6 +1007,8 @@
     const sl = wrap.scrollLeft;
     const st = wrap.scrollTop;
 
+    const SPANNING_RE = /\babcjs-(slur|tie|crescendo|diminuendo|ending|decoration|lyric|annotation|staff-extra)\b/;
+
     const blocks = els.scoreCanvas.querySelectorAll('.abc-system-block');
     blocks.forEach((block, fallbackSysIdx) => {
       const svgEl = block.querySelector('svg');
@@ -1013,9 +1017,44 @@
       const startM = parseInt(block.dataset.startM, 10) || 0;
       const count = parseInt(block.dataset.count, 10) || 0;
 
+      const svgRect = svgEl.getBoundingClientRect();
+      const sysWidth = Math.max(120, svgRect.width || wrapRect.width || 600);
+      const sysLeft = svgRect.left - wrapRect.left + sl;
+      const sysRight = sysLeft + sysWidth;
+
+      // 1. Collect vertical barlines (.abcjs-bar) and cluster duplicates across multi-staff parts
+      const rawBarXs = [];
+      svgEl.querySelectorAll('.abcjs-bar').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.width <= 18 && r.height >= 12) {
+          rawBarXs.push((r.left - wrapRect.left + sl) + r.width * 0.5);
+        }
+      });
+      rawBarXs.sort((a, b) => a - b);
+      const barXs = [];
+      rawBarXs.forEach(bx => {
+        if (!barXs.length || bx - barXs[barXs.length - 1] > 8) {
+          barXs.push(bx);
+        }
+      });
+
+      // Find right edge of clef/key/time signature (.abcjs-staff-extra) to anchor bar 1 if it starts with a centered whole rest
+      let staffExtraRight = sysLeft;
+      svgEl.querySelectorAll('.abcjs-staff-extra').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.width < sysWidth * 0.35) {
+          const rx = r.right - wrapRect.left + sl;
+          if (rx > staffExtraRight) staffExtraRight = rx;
+        }
+      });
+
+      // 2. Collect measure boxes STRICTLY from atomic note/rest elements (eliminates cross-measure slur/hairpin bleed!)
       const groups = new Map();
-      svgEl.querySelectorAll('[class*="abcjs-l"][class*="abcjs-m"]').forEach(el => {
+      let sysY1 = Infinity, sysY2 = -Infinity;
+
+      function ingestElement(el, strictAtomic) {
         const cls = el.getAttribute('class') || '';
+        if (SPANNING_RE.test(cls)) return;
         const lm = cls.match(/abcjs-l(\d+)/);
         const mm = cls.match(/abcjs-m(\d+)/);
         if (!lm || !mm) return;
@@ -1028,7 +1067,15 @@
         const y1 = r.top - wrapRect.top + st;
         const x2 = x1 + r.width;
         const y2 = y1 + r.height;
+
+        if (y1 < sysY1) sysY1 = y1;
+        if (y2 > sysY2) sysY2 = y2;
+
+        // Guard: in multi-bar rows, a single atomic note/rest can NEVER span > 80% of the entire system width
+        if (count > 1 && r.width > sysWidth * 0.80) return;
+
         const key = lVal + ':' + mVal;
+        if (!strictAtomic && groups.has(key)) return;
 
         if (!groups.has(key)) {
           groups.set(key, { l: lVal, m: mVal, x1, y1, x2, y2 });
@@ -1039,18 +1086,86 @@
           if (x2 > g.x2) g.x2 = x2;
           if (y2 > g.y2) g.y2 = y2;
         }
+      }
+
+      svgEl.querySelectorAll('.abcjs-note[class*="abcjs-l"][class*="abcjs-m"], .abcjs-rest[class*="abcjs-l"][class*="abcjs-m"], .abcjs-fallback-bar[class*="abcjs-l"][class*="abcjs-m"]').forEach(el => {
+        ingestElement(el, true);
+      });
+
+      // Fallback only if any measure had no .abcjs-note/.abcjs-rest
+      if (groups.size < count) {
+        svgEl.querySelectorAll('[class*="abcjs-l"][class*="abcjs-m"]').forEach(el => {
+          ingestElement(el, false);
+        });
+      }
+
+      // Also include staff lines in vertical bounds so highlight always wraps top-to-bottom cleanly
+      svgEl.querySelectorAll('.abcjs-staff, .abcjs-bar').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.height > 4) {
+          const y1 = r.top - wrapRect.top + st;
+          const y2 = y1 + r.height;
+          if (y1 < sysY1) sysY1 = y1;
+          if (y2 > sysY2) sysY2 = y2;
+        }
       });
 
       const sorted = Array.from(groups.values()).sort((a, b) => (a.l - b.l) || (a.m - b.m));
       if (!sorted.length) return;
-
-      let sysY1 = Infinity, sysY2 = -Infinity;
-      sorted.forEach(g => {
-        if (g.y1 < sysY1) sysY1 = g.y1;
-        if (g.y2 > sysY2) sysY2 = g.y2;
-      });
+      if (!isFinite(sysY1)) { sysY1 = sorted[0].y1; sysY2 = sorted[0].y2; }
 
       const limit = Math.min(count, sorted.length);
+
+      // 3. Anchor first measure left edge cleanly after clef/key/time if it starts with a centered whole rest
+      if (staffExtraRight > sysLeft + 8 && sorted[0].x1 > staffExtraRight + 16 && (limit === 1 || staffExtraRight < sorted[1].x1 - 24)) {
+        sorted[0].x1 = staffExtraRight + 6;
+      }
+
+      // 4. Barline-snapped & strictly non-overlapping left-to-right partitioning (guarantees bar 1 NEVER covers whole row!)
+      for (let k = 0; k < limit - 1; k++) {
+        const cur = sorted[k];
+        const nxt = sorted[k + 1];
+
+        // If a freak outlier shifted cur.x1 past nxt.x1, recover cur.x1 cleanly from previous bar or staffExtraRight
+        if (cur.x1 >= nxt.x1 - 8) {
+          cur.x1 = (k === 0) ? (staffExtraRight + 6) : (sorted[k - 1].x2 + 2);
+        }
+
+        // Find the barline immediately preceding the next measure
+        let splitBx = null;
+        for (let bi = 0; bi < barXs.length; bi++) {
+          const bx = barXs[bi];
+          if (bx > cur.x1 + 10 && bx <= nxt.x1 + 4) {
+            splitBx = bx;
+          }
+        }
+
+        if (splitBx !== null) {
+          cur.x2 = splitBx - 1;
+          if (nxt.x1 > splitBx + 14) {
+            // Pull next measure's left edge close to the barline (handles centered whole-rest bars cleanly)
+            nxt.x1 = splitBx + 3;
+          } else if (nxt.x1 < splitBx + 1) {
+            nxt.x1 = splitBx + 1;
+          }
+        }
+
+        // Hard mathematical non-overlap guarantee regardless of barline detection
+        if (cur.x2 > nxt.x1 - 2) {
+          cur.x2 = Math.max(cur.x1 + 16, nxt.x1 - 2);
+        }
+      }
+
+      // Extend last measure cleanly to its closing barline if present
+      const lastG = sorted[limit - 1];
+      for (let bi = barXs.length - 1; bi >= 0; bi--) {
+        const bx = barXs[bi];
+        if (bx >= lastG.x2 - 4 && bx <= sysRight + 6) {
+          lastG.x2 = bx;
+          break;
+        }
+      }
+
       for (let k = 0; k < limit; k++) {
         const mIdx = startM + k;
         if (mIdx >= state.score.meta.numMeasures) break;
@@ -1059,9 +1174,9 @@
           mIdx,
           sysIdx: isNaN(sysIdx) ? fallbackSysIdx : sysIdx,
           isSysFirst: k === 0,
-          x: Math.max(0, g.x1 - 3),
+          x: Math.max(0, g.x1 - 2),
           y: Math.max(0, sysY1 - 4),
-          w: Math.max(22, (g.x2 - g.x1) + 6),
+          w: Math.max(18, (g.x2 - g.x1) + 4),
           h: Math.max(36, (sysY2 - sysY1) + 8)
         });
       }
@@ -1120,14 +1235,18 @@
   // Direct On-Score Draggable Tempo Curve Overlay (Spatial Contiguity!)
   // -------------------------------------------------------------------------
   const LANE_H = 34;
+  const LANE_BASE_Y = 15;
   function tempoPctToLaneY(pct) {
-    // 145% -> 3px, 100% -> 17px, 55% -> 31px
-    const clamped = Math.max(55, Math.min(145, pct));
-    return 17 - ((clamped - 100) / 45) * 14;
+    // 150% -> 3px, 100% -> 15px (baseline), 25% -> 31px
+    const clamped = Math.max(25, Math.min(150, pct));
+    if (clamped >= 100) return LANE_BASE_Y - ((clamped - 100) / 50) * 12;
+    return LANE_BASE_Y + ((100 - clamped) / 75) * 16;
   }
   function laneYToTempoPct(y) {
-    const pct = 100 - ((y - 17) / 14) * 45;
-    return Math.round(Math.max(55, Math.min(145, pct)));
+    if (y <= LANE_BASE_Y) {
+      return Math.round(Math.max(100, Math.min(150, 100 + ((LANE_BASE_Y - y) / 12) * 50)));
+    }
+    return Math.round(Math.max(25, Math.min(100, 100 - ((y - LANE_BASE_Y) / 16) * 75)));
   }
 
   function buildSmoothSplinePath(pts) {
@@ -1173,9 +1292,9 @@
       // Subtle 100% baseline
       const baseLine = document.createElementNS(svgNS, 'line');
       baseLine.setAttribute('x1', '0');
-      baseLine.setAttribute('y1', '17');
+      baseLine.setAttribute('y1', String(LANE_BASE_Y));
       baseLine.setAttribute('x2', String(laneW));
-      baseLine.setAttribute('y2', '17');
+      baseLine.setAttribute('y2', String(LANE_BASE_Y));
       baseLine.setAttribute('stroke', '#D6CFC0');
       baseLine.setAttribute('stroke-width', '1');
       baseLine.setAttribute('stroke-dasharray', '3 3');
@@ -1231,7 +1350,7 @@
           const onMove = ev => {
             ev.preventDefault();
             const dy = ev.clientY - startClientY;
-            const nextPct = Math.round(Math.max(55, Math.min(145, startPct - dy * 1.2)));
+            const nextPct = Math.round(Math.max(25, Math.min(150, startPct - dy * 1.4)));
             state.measureTempo[mIdx] = nextPct;
             node.style.top = (laneTop + tempoPctToLaneY(nextPct)) + 'px';
             lbl.textContent = nextPct + '%';
@@ -1276,7 +1395,7 @@
           const bm = document.createElement('div');
           bm.className = 'breath-marker';
           bm.style.left = (r.x + r.w - 4) + 'px';
-          bm.style.top = (laneTop + 17) + 'px';
+          bm.style.top = (laneTop + LANE_BASE_Y) + 'px';
           bm.textContent = '∨ ' + br.toFixed(2) + 's';
           bm.title = `第 ${mIdx + 1} 小節尾氣口呼吸 ${br.toFixed(2)} 秒（點擊調整）`;
           bm.addEventListener('click', e => {
@@ -1332,7 +1451,7 @@
     els.pillPass.textContent = vs.isCountIn
       ? `預備拍 ${vs.countInNum}/${state.countInBeats}`
       : (vs.isBreath ? '∨ 氣口呼吸' : (info.slot.label || '主奏'));
-    els.pillBpm.textContent = Math.round(vs.bpm) + ' BPM';
+    els.pillBpm.textContent = formatBpmText(vs.bpm);
 
     // Beat pips
     const pips = els.beatDots.querySelectorAll('.beat-pip');
@@ -1415,7 +1534,7 @@
       if (dtSec > 0.18 && dtSec < 2.6) {
         liveBpm = 60.0 / dtSec;
         const effBase = state.baseBpm * (state.tempoPct / 100);
-        const pct = Math.round(Math.max(55, Math.min(145, (liveBpm / effBase) * 100)));
+        const pct = Math.round(Math.max(25, Math.min(150, (liveBpm / effBase) * 100)));
         state.tapRecordedBeats.push({ mIdx, pct });
       }
     }
@@ -1467,7 +1586,7 @@
     });
     buckets.forEach((arr, mIdx) => {
       const avg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
-      state.measureTempo[mIdx] = Math.max(55, Math.min(145, avg));
+      state.measureTempo[mIdx] = Math.max(25, Math.min(150, avg));
     });
     cancelTapRubato();
     state.showTempoLane = true;
@@ -1678,7 +1797,7 @@
   function syncControlsFromState() {
     if (!state.score) return;
     els.slBaseBpm.value = String(state.baseBpm);
-    els.valBaseBpm.textContent = `${Math.round(state.baseBpm * state.tempoPct / 100)} BPM`;
+    els.valBaseBpm.textContent = formatBpmText(state.baseBpm * state.tempoPct / 100);
 
     els.tempoPresets.querySelectorAll('.seg-btn').forEach(b => {
       b.classList.toggle('active', parseInt(b.dataset.pct, 10) === state.tempoPct);
@@ -1974,7 +2093,7 @@
     // Tempo & Presets
     els.slBaseBpm.addEventListener('input', () => {
       state.baseBpm = parseInt(els.slBaseBpm.value, 10);
-      els.valBaseBpm.textContent = `${Math.round(state.baseBpm * state.tempoPct / 100)} BPM`;
+      els.valBaseBpm.textContent = formatBpmText(state.baseBpm * state.tempoPct / 100);
       savePracticeSettings();
     });
     els.tempoPresets.querySelectorAll('.seg-btn').forEach(btn => {
@@ -2045,7 +2164,7 @@
 
     [els.inpRampStart, els.inpRampTarget, els.inpRampEvery, els.inpRampStep].forEach(inp => {
       inp.addEventListener('change', () => {
-        state.rampStartPct = Math.max(40, Math.min(120, parseInt(els.inpRampStart.value, 10) || 65));
+        state.rampStartPct = Math.max(20, Math.min(120, parseInt(els.inpRampStart.value, 10) || 50));
         state.rampTargetPct = Math.max(state.rampStartPct, Math.min(140, parseInt(els.inpRampTarget.value, 10) || 100));
         state.rampEvery = Math.max(1, Math.min(8, parseInt(els.inpRampEvery.value, 10) || 2));
         state.rampStep = Math.max(1, Math.min(15, parseInt(els.inpRampStep.value, 10) || 5));

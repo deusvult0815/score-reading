@@ -1,4 +1,4 @@
-/* 弦樂練琴室 v1.2.1 — Browser-Native MusicXML / MXL Parser & ABC Generator */
+/* 弦樂練琴室 v1.2.2 — Browser-Native MusicXML / MXL Parser & ABC Generator */
 (function (global) {
   'use strict';
 
@@ -1041,7 +1041,7 @@
       title: title.trim(),
       subtitle: subtitle.trim(),
       composer: [composer.trim(), arranger.trim()].filter(Boolean).join(' / '),
-      baseTempo: Math.max(36, Math.min(180, Math.round(baseTempo))),
+      baseTempo: Math.max(16, Math.min(180, Math.round(baseTempo))),
       fifths,
       keyName: FIFTHS_TO_KEY[String(fifths)] || 'C',
       tonicPc: FIFTHS_TONIC_PC[String(fifths)] !== undefined ? FIFTHS_TONIC_PC[String(fifths)] : 0,
